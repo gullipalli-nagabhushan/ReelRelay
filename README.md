@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.4.0 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.4.1 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -56,7 +56,7 @@ user.
 | Optional AI | Opt-in Groq Whisper transcription and GPT-OSS description interpretation for lyrics and missing tags; the key stays server-side |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
 | Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and MediaStore downloads |
-| Zero storage | Relay or ffmpeg pipe; no media cache and no app-managed downloads folder |
+| Zero storage | Relay or ffmpeg pipe; no media cache or downloads folder. Opt-in AI lyrics briefly use a temp sample that is deleted immediately. |
 | Fast high-res | Parallel-range accelerator feeds ffmpeg over up to 12 connections, staying in memory |
 | Resilient relay | Resumes truncated CDN connections with HTTP `Range` requests (bounded retries) |
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
@@ -281,7 +281,7 @@ are optional; `python-dotenv` loads `.env` automatically at startup.
 | --- | --- | --- |
 | `MAX_VIDEO_HEIGHT` | `4320` | Highest video height offered, 144–4320. Set `2160` for 4K-only. |
 | `MAX_CONCURRENT_DOWNLOADS` | `4` | Simultaneous streams. Extra requests receive `429`. |
-| `PARALLEL_DOWNLOADS` | `true` | Fetch high-resolution streams over several connections. |
+| `PARALLEL_DOWNLOADS` | `true` | Fetch streams over several connections; `false` uses one connection through the same bounded-range proxy. |
 | `PARALLEL_CONNECTIONS` | `12` | Range connections per stream (1-32). |
 | `PARALLEL_SEGMENT_MB` | `4` | Size of each ranged segment in MiB (1-32). |
 | `PARALLEL_WINDOW_MB` | `32` | In-memory look-ahead window per stream (8-512 MiB); at least one segment per connection |
@@ -486,6 +486,8 @@ ticked, and the API key never reaches the browser.
   Whisper segments become LRC lines, and the text model may add punctuation and
   capitalization but may not add, remove, translate or paraphrase words. If a
   formatted segment changes the recognized words, the raw transcript is kept.
+  The mono sample is written to the OS temp directory and deleted in a `finally`
+  block as soon as the request finishes.
 - **Fill missing tags with AI** reads only the description. It can fill album,
   year, composer, genre, track, disc, copyright, publisher and ISRC, but only
   when the value is explicitly present (genre may be a clearly marked
@@ -516,11 +518,14 @@ plain `USLT` field, adds a timed `SYLT` frame and stores the LRC text in
 
 - A `threading.BoundedSemaphore` limits active downloads to
   `MAX_CONCURRENT_DOWNLOADS`; excess requests get HTTP `429`.
-- High-resolution muxing goes through `core/accelerator.py`: a pool of
-  `PARALLEL_CONNECTIONS` workers fetches 4 MiB `Range` segments into a
-  `PARALLEL_WINDOW_MB` memory window, and ffmpeg reads the result from a
-  token-guarded `127.0.0.1` URL. `PARALLEL_MAX_CONNECTIONS` caps the whole
-  process, and the proxy shuts down with the stream. Nothing touches the disk.
+- Streams go through `core/accelerator.py`: a pool of `PARALLEL_CONNECTIONS`
+  workers fetches 4 MiB `Range` segments into a `PARALLEL_WINDOW_MB` memory
+  window, and ffmpeg or the relay reads the result from a token-guarded
+  `127.0.0.1` URL. Bounded segments avoid origins that reject ffmpeg's
+  open-ended range with HTTP 403; the proxy shrinks a segment when a large span
+  is refused and uses one connection when `PARALLEL_DOWNLOADS=false`.
+  `PARALLEL_MAX_CONNECTIONS` caps the whole process, and the proxy shuts down
+  with the stream. Nothing touches the disk.
 - yt-dlp extraction runs in Starlette's threadpool so the event loop stays
   responsive.
 - Metadata is cached in a small thread-safe LRU-style cache with a TTL.
@@ -687,7 +692,9 @@ python health_check.py
 
 - **No telemetry.** No analytics, accounts, crash reporting or cloud storage.
 - **No media retention.** Files are streamed to the browser; the app keeps no
-  copy.
+  copy. The only exception is the temporary mono MP3 sample used for opt-in AI
+  lyrics, which lives in the OS temp directory and is deleted immediately after
+  the Groq request.
 - **Loopback binding.** The server binds to `127.0.0.1`. Do not expose it to the
   internet without authentication and TLS.
 - **Cookies are optional.** A cookie file is read only from

@@ -103,6 +103,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Web downloads no longer fail with `HTTP 403` on YouTube streams that reject
+  an open-ended `Range` request. Small files (including a 3.5 MB audio track)
+  now use the bounded-range proxy instead of being handed to ffmpeg directly,
+  and the proxy shrinks or splits a range when the origin refuses a large span.
+  Relay downloads and the inline preview use the same proxy.
 - Web-app static assets no longer rely on conditional requests that show up as
   `304 Not Modified`. `style.css`, `main.js` and the icons are referenced with a
   token derived from each file's content, served with

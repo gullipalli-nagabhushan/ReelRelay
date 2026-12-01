@@ -22,11 +22,19 @@ class _OriginHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - http.server API
         body: bytes = self.server.body  # type: ignore[attr-defined]
         supports_range: bool = self.server.supports_range  # type: ignore[attr-defined]
+        max_span: int | None = self.server.max_span  # type: ignore[attr-defined]
         header = self.headers.get("Range")
         match = re.match(r"bytes=(\d+)-(\d*)", header or "")
         if supports_range and match:
             start = int(match.group(1))
             end = int(match.group(2)) if match.group(2) else len(body) - 1
+            if max_span is not None and end - start + 1 > max_span:
+                # Mimic googlevideo URLs that reject open-ended or oversized
+                # ranges with a bodyless 403.
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             chunk = body[start : end + 1]
             self.send_response(206)
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(body)}")
@@ -50,6 +58,7 @@ def origin() -> Iterator[tuple[str, bytes, ThreadingHTTPServer]]:
     server.daemon_threads = True
     server.body = body  # type: ignore[attr-defined]
     server.supports_range = True  # type: ignore[attr-defined]
+    server.max_span = None  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -100,6 +109,59 @@ def test_accelerator_honours_range_requests(tuned: None, origin) -> None:
         accel.close()
 
 
+def test_accelerator_handles_files_smaller_than_one_segment(
+    tuned: None, origin
+) -> None:
+    """Small audio streams must still go through the bounded-range proxy."""
+    url, body, server = origin
+    small = body[:300_000]
+    server.body = small  # type: ignore[attr-defined]
+
+    accel = accelerator.open_accelerator(url, {}, label="test")
+    assert accel is not None
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(accel.url)
+        assert response.status_code == 200
+        assert response.content == small
+    finally:
+        accel.close()
+
+
+def test_accelerator_shrinks_segments_when_large_ranges_are_refused(
+    tuned: None, origin
+) -> None:
+    url, body, server = origin
+    # Like some googlevideo URLs: a bounded range is required, and spans over
+    # 256 KiB are rejected outright.
+    server.max_span = 256 * 1024  # type: ignore[attr-defined]
+
+    accel = accelerator.open_accelerator(url, {}, label="test")
+    assert accel is not None
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(accel.url)
+        assert response.status_code == 200
+        assert response.content == body
+    finally:
+        accel.close()
+
+
+def test_accelerator_splits_a_refused_segment(tuned: None, origin) -> None:
+    url, body, server = origin
+    # The probe succeeds, then the origin starts refusing large spans.
+    accel = accelerator.open_accelerator(url, {}, label="test")
+    assert accel is not None
+    server.max_span = 256 * 1024  # type: ignore[attr-defined]
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(accel.url)
+        assert response.status_code == 200
+        assert response.content == body
+    finally:
+        accel.close()
+
+
 def test_accelerator_skips_origins_without_range_support(tuned: None, origin) -> None:
     url, _, server = origin
     server.supports_range = False  # type: ignore[attr-defined]
@@ -111,11 +173,22 @@ def test_accelerator_skips_non_http_urls(tuned: None) -> None:
     assert accelerator.open_accelerator("file:///tmp/movie.mp4", {}, label="test") is None
 
 
-def test_accelerator_disabled_by_config(monkeypatch: pytest.MonkeyPatch, origin) -> None:
-    url, _, _ = origin
+def test_accelerator_uses_one_connection_when_parallel_is_disabled(
+    monkeypatch: pytest.MonkeyPatch, origin
+) -> None:
+    url, body, _ = origin
     monkeypatch.setattr(config, "PARALLEL_ENABLED", False)
 
-    assert accelerator.open_accelerator(url, {}, label="test") is None
+    accel = accelerator.open_accelerator(url, {}, label="test")
+    assert accel is not None
+    assert accel.connections == 1
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(accel.url)
+        assert response.status_code == 200
+        assert response.content == body
+    finally:
+        accel.close()
 
 
 def test_ffmpeg_input_swaps_in_the_local_proxy(tuned: None, origin) -> None:
@@ -131,10 +204,38 @@ def test_ffmpeg_input_swaps_in_the_local_proxy(tuned: None, origin) -> None:
         cleanup()
 
 
-def test_ffmpeg_input_keeps_direct_url_without_acceleration(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_relay_streams_through_the_local_proxy(tuned: None, origin) -> None:
+    from core.download import DownloadPlan, prepare_stream
+
+    url, body, _ = origin
+    plan = DownloadPlan(
+        kind="video",
+        mode="relay",
+        filename="preview.mp4",
+        media_type="video/mp4",
+        label="H.264",
+        quality="360p",
+        size_label="~2 MB",
+        stream_url=url,
+        headers={},
+    )
+
+    prepared = prepare_stream(plan)
+    try:
+        streamed = b"".join(prepared.chunks)
+    finally:
+        prepared.close()
+
+    assert streamed == body
+    assert prepared.content_length == len(body)
+
+
+def test_ffmpeg_input_keeps_direct_url_when_the_origin_cannot_be_probed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from core.download import _ffmpeg_input
 
-    monkeypatch.setattr(config, "PARALLEL_ENABLED", False)
+    monkeypatch.setattr(config, "PARALLEL_ENABLED", True)
     args = _ffmpeg_input({"url": "https://media.example/video.mp4"}, cleanups=[])
 
     assert args[args.index("-i") + 1] == "https://media.example/video.mp4"

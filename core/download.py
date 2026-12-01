@@ -13,7 +13,7 @@ import logging
 import os
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from . import ai_lyrics, config, cover, id3, lyrics
 from .accelerator import open_accelerator
@@ -821,7 +821,42 @@ def prepare_stream(plan: DownloadPlan) -> PreparedStream:
     if plan.mode == "relay":
         if not plan.stream_url:
             raise DownloadError("No media URL was resolved for this download.")
-        return RelayStream(plan.stream_url, plan.headers).open()
+        # Some origins reject an open-ended range (ffmpeg and the relay both
+        # start that way), so relay through the bounded-range proxy too. It
+        # returns None when the origin has no range support, leaving the
+        # direct URL untouched.
+        accelerator = open_accelerator(
+            plan.stream_url,
+            plan.headers,
+            content_type=plan.media_type,
+            label=f"relay {plan.quality}",
+        )
+        if accelerator is None:
+            return RelayStream(plan.stream_url, plan.headers).open()
+        try:
+            prepared = RelayStream(accelerator.url, plan.headers).open()
+        except Exception:
+            accelerator.close()
+            raise
+
+        close_relay = prepared.close
+        relay_chunks = prepared.chunks
+
+        def chunks() -> Iterator[bytes]:
+            try:
+                yield from relay_chunks
+            finally:
+                accelerator.close()
+
+        def close() -> None:
+            try:
+                close_relay()
+            finally:
+                accelerator.close()
+
+        prepared.chunks = chunks()
+        prepared.close = close
+        return prepared
 
     if plan.mode == "video":
         cleanups: list[Callable[[], None]] = []

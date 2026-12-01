@@ -12,7 +12,7 @@ bounded in-memory window.  Nothing is written to disk, so the app keeps its
 zero-storage guarantee; memory use is capped by the window size.
 
 Everything degrades gracefully: when an origin does not support ranges, has an
-unknown size, or is too small to benefit, :func:`open_accelerator` returns
+unknown size, or refuses every bounded span, :func:`open_accelerator` returns
 ``None`` and the caller keeps using the original URL.
 """
 
@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import re
 import secrets
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -37,7 +38,13 @@ _PROBE_TIMEOUT = 20.0
 _FETCH_TIMEOUT = 60.0
 _FETCH_RETRIES = 3
 _READ_CHUNK = 256 * 1024
-_MIN_TOTAL_BYTES = 2 * 1024 * 1024
+# Some googlevideo URLs (the iOS/VisionOS clients in particular) reject an
+# open-ended ``Range: bytes=0-`` with HTTP 403 and also cap how many bytes one
+# ranged request may ask for. ffmpeg asks for exactly that open-ended range, so
+# every stream goes through this proxy and each segment is requested with a
+# bounded range. When a large range is refused we fall back to these sizes.
+_SEGMENT_FALLBACKS = (512 * 1024, 256 * 1024, 64 * 1024)
+_MIN_SPLIT_BYTES = 64 * 1024
 
 _slot_lock = threading.Lock()
 _slot_semaphore: threading.BoundedSemaphore | None = None
@@ -88,6 +95,34 @@ def _probe(url: str, headers: dict[str, str]) -> tuple[bool, int | None]:
         return False, None
     total = int(match.group(1))
     return total > 0, total
+
+
+def _accepts_span(url: str, headers: dict[str, str], span: int, total: int) -> bool:
+    """Return True when the origin serves a bounded range of ``span`` bytes.
+
+    Only the response headers are read; the body is discarded. This catches
+    origins that support ranges in principle but refuse large spans.
+    """
+    if span <= 0:
+        return False
+    request_headers = dict(headers)
+    request_headers["Range"] = f"bytes=0-{span - 1}"
+    request_headers["Accept-Encoding"] = "identity"
+
+    try:
+        with httpx.Client(timeout=_PROBE_TIMEOUT, follow_redirects=True) as client:
+            with client.stream("GET", url, headers=request_headers) as response:
+                if response.status_code != 206:
+                    return False
+                match = re.match(
+                    r"bytes\s+0-(\d+)/(\d+)", response.headers.get("content-range", "")
+                )
+                if not match:
+                    return False
+                end, origin_total = int(match.group(1)), int(match.group(2))
+                return end == min(span, origin_total) - 1 and origin_total == total
+    except Exception:  # noqa: BLE001 - probing must never block a download
+        return False
 
 
 def _parse_range(header: str | None, total: int) -> tuple[int, int, bool] | None:
@@ -175,6 +210,9 @@ class SegmentSource:
     def _fetch(self, index: int) -> bytes:
         start = index * self.segment_size
         end = min(start + self.segment_size, self.total) - 1
+        return self._fetch_span(start, end)
+
+    def _fetch_span(self, start: int, end: int) -> bytes:
         expected = end - start + 1
         headers = dict(self.headers)
         headers["Range"] = f"bytes={start}-{end}"
@@ -184,6 +222,7 @@ class SegmentSource:
         for attempt in range(_FETCH_RETRIES):
             if self._closed:
                 raise RuntimeError("accelerator closed")
+            split = False
             try:
                 slots = _connection_slots()
                 acquired = slots.acquire(timeout=30)
@@ -191,22 +230,31 @@ class SegmentSource:
                     raise TimeoutError("no download slot available")
                 try:
                     with self._client.stream("GET", self.url, headers=headers) as response:
-                        if response.status_code == 416:
+                        status = response.status_code
+                        if status == 416:
                             raise RangeUnsupported("origin rejected the range")
-                        if response.status_code not in (200, 206):
-                            raise RuntimeError(f"origin returned HTTP {response.status_code}")
-                        if response.status_code == 200 and (start, end) != (0, expected - 1):
+                        if status == 403:
+                            if expected <= _MIN_SPLIT_BYTES:
+                                raise RuntimeError("origin returned HTTP 403")
+                            # These origins often reject a large span but serve
+                            # smaller ones. Halve it instead of failing.
+                            split = True
+                        elif status not in (200, 206):
+                            raise RuntimeError(f"origin returned HTTP {status}")
+                        elif status == 200 and (start, end) != (0, expected - 1):
                             raise RangeUnsupported("origin ignored the range request")
-                        buffer = bytearray()
-                        for chunk in response.iter_raw(64 * 1024):
-                            buffer += chunk
-                            if len(buffer) >= expected:
-                                break
-                        if len(buffer) < expected:
-                            raise RuntimeError(
-                                f"short segment {index}: {len(buffer)} of {expected} bytes"
-                            )
-                        return bytes(buffer[:expected])
+                        else:
+                            buffer = bytearray()
+                            for chunk in response.iter_raw(64 * 1024):
+                                buffer += chunk
+                                if len(buffer) >= expected:
+                                    break
+                            if len(buffer) < expected:
+                                raise RuntimeError(
+                                    f"short segment {start}-{end}: "
+                                    f"{len(buffer)} of {expected} bytes"
+                                )
+                            return bytes(buffer[:expected])
                 finally:
                     slots.release()
             except RangeUnsupported:
@@ -216,7 +264,13 @@ class SegmentSource:
                 if self._closed:
                     raise RuntimeError("accelerator closed") from exc
                 threading.Event().wait(0.4 * (attempt + 1))
-        raise RuntimeError(f"could not fetch segment {index}: {last_error}")
+            else:
+                if split:
+                    midpoint = start + expected // 2
+                    return self._fetch_span(start, midpoint - 1) + self._fetch_span(
+                        midpoint, end
+                    )
+        raise RuntimeError(f"could not fetch segment {start}-{end}: {last_error}")
 
     def _worker(self) -> None:
         while True:
@@ -346,6 +400,13 @@ class _AccelServer(ThreadingHTTPServer):
         self._sources: set[SegmentSource] = set()
         self._sources_lock = threading.Lock()
 
+    def handle_error(self, request: object, client_address: object) -> None:  # noqa: ARG002
+        """A player that closes the preview early is not an error worth logging."""
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
     def new_source(self, start: int) -> SegmentSource:
         source = SegmentSource(
             self.config.url,
@@ -435,6 +496,7 @@ class Accelerator:
         self._closed = False
         self.url = f"http://127.0.0.1:{server.server_address[1]}{server.config.path}"
         self.total = server.config.total
+        self.connections = server.config.connections
 
     def close(self) -> None:
         if self._closed:
@@ -459,9 +521,13 @@ def open_accelerator(
     content_type: str = "video/mp4",
     label: str = "media",
 ) -> Accelerator | None:
-    """Start a parallel-range proxy, or return ``None`` when not worthwhile."""
-    if not config.PARALLEL_ENABLED:
-        return None
+    """Start a bounded-range proxy, or return ``None`` when the origin cannot.
+
+    The proxy is used even for small files and when ``PARALLEL_DOWNLOADS`` is
+    off (one connection). ffmpeg always asks for an open-ended range, which
+    some origins answer with HTTP 403; a bounded-range proxy avoids that and
+    keeps the download working.
+    """
     if not str(url).lower().startswith(("http://", "https://")):
         return None
 
@@ -471,14 +537,32 @@ def open_accelerator(
         logger.debug("Parallel probe failed for %s: %s", label, exc)
         return None
 
-    segment_size = max(256 * 1024, int(config.PARALLEL_SEGMENT_MB) * 1024 * 1024)
-    if not supported or total is None or total < max(_MIN_TOTAL_BYTES, segment_size):
+    if not supported or total is None or total <= 0:
         return None
 
+    segment_size = min(
+        max(256 * 1024, int(config.PARALLEL_SEGMENT_MB) * 1024 * 1024), total
+    )
+    if not _accepts_span(url, headers, segment_size, total):
+        for candidate in _SEGMENT_FALLBACKS:
+            smaller = min(candidate, total)
+            if smaller >= segment_size:
+                continue
+            if _accepts_span(url, headers, smaller, total):
+                segment_size = smaller
+                break
+        else:
+            logger.debug(
+                "%s: origin rejected every ranged segment size; using the direct URL",
+                label,
+            )
+            return None
+
+    connections = max(1, int(config.PARALLEL_CONNECTIONS)) if config.PARALLEL_ENABLED else 1
     window = max(2, int(config.PARALLEL_WINDOW_MB) * 1024 * 1024 // segment_size)
     # Every connection needs a segment of look-ahead, otherwise the window
     # silently throttles concurrency below PARALLEL_CONNECTIONS.
-    window = max(window, int(config.PARALLEL_CONNECTIONS))
+    window = max(window, connections)
     path = f"/stream/{secrets.token_urlsafe(16)}"
     options = _ServerConfig(
         url=url,
@@ -487,7 +571,7 @@ def open_accelerator(
         path=path,
         content_type=content_type,
         segment_size=segment_size,
-        connections=max(1, int(config.PARALLEL_CONNECTIONS)),
+        connections=connections,
         window=window,
         label=label,
     )
