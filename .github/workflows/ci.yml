@@ -82,7 +82,7 @@ jobs:
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           # The action defaults to "tools platform-tools", but Google removed
           # the legacy "tools" package in September 2026, which makes
