@@ -9,6 +9,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Adaptive ranged-download segment size. The accelerator now sizes each HTTP
+  `Range` segment from the file size, targeting about four segments per
+  connection and clamping between `PARALLEL_SEGMENT_MIN_MB` (2 MiB) and
+  `PARALLEL_SEGMENT_MAX_MB` (10 MiB). Small downloads keep 2 MiB pieces so more
+  connections stay busy; multi-gigabyte 8K streams grow toward 10 MiB and spend
+  less time on request setup and TCP slow start. The old fixed
+  `PARALLEL_SEGMENT_MB` setting is replaced by the two new bounds.
 - Instagram photo posts and carousels. Image-only posts no longer fail with
   "There is no video in this post"; the extractor keeps their image candidates,
   the per-post title becomes "Photo by …" (or "Post by …" for a carousel), and a
@@ -74,7 +81,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   in-memory window and exposed to ffmpeg through a localhost URL. On a 4K AV1
   test stream this raised throughput from ~0.36 MiB/s (one connection) to
   multiple MiB/s without writing media to disk. Tune it with
-  `PARALLEL_DOWNLOADS`, `PARALLEL_CONNECTIONS`, `PARALLEL_SEGMENT_MB`,
+  `PARALLEL_DOWNLOADS`, `PARALLEL_CONNECTIONS`,
+  `PARALLEL_SEGMENT_MIN_MB`, `PARALLEL_SEGMENT_MAX_MB`,
   `PARALLEL_WINDOW_MB` and `PARALLEL_MAX_CONNECTIONS`.
 - Inline preview player on the preview page. `GET /preview/stream` relays a
   small (360p where available) browser-playable rendition, preferring a

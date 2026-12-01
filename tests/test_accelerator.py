@@ -73,12 +73,52 @@ def origin() -> Iterator[tuple[str, bytes, ThreadingHTTPServer]]:
 def tuned(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config, "PARALLEL_ENABLED", True)
     monkeypatch.setattr(config, "PARALLEL_CONNECTIONS", 4)
-    monkeypatch.setattr(config, "PARALLEL_SEGMENT_MB", 1)
+    monkeypatch.setattr(config, "PARALLEL_SEGMENT_MIN_MB", 2)
+    monkeypatch.setattr(config, "PARALLEL_SEGMENT_MAX_MB", 10)
     monkeypatch.setattr(config, "PARALLEL_WINDOW_MB", 8)
     monkeypatch.setattr(config, "PARALLEL_MAX_CONNECTIONS", 16)
     accelerator.reset_pool_state()
     yield
     accelerator.reset_pool_state()
+
+
+def test_segment_size_grows_with_download_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "PARALLEL_SEGMENT_MIN_MB", 2)
+    monkeypatch.setattr(config, "PARALLEL_SEGMENT_MAX_MB", 10)
+    mib = 1024 * 1024
+
+    assert accelerator._segment_size_for(1 * mib, 12) == 1 * mib
+    assert accelerator._segment_size_for(50 * mib, 12) == 2 * mib
+    assert accelerator._segment_size_for(100 * mib, 12) == 2 * mib
+    assert accelerator._segment_size_for(150 * mib, 12) == 3 * mib
+    assert accelerator._segment_size_for(200 * mib, 12) == 4 * mib
+    assert accelerator._segment_size_for(480 * mib, 12) == 10 * mib
+    assert accelerator._segment_size_for(2 * 1024 * mib, 12) == 10 * mib
+    # One connection still uses larger ranges to avoid request overhead.
+    assert accelerator._segment_size_for(100 * mib, 1) == 10 * mib
+
+
+def test_segment_fallbacks_cover_range_strict_origins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "PARALLEL_SEGMENT_MIN_MB", 2)
+    monkeypatch.setattr(config, "PARALLEL_SEGMENT_MAX_MB", 10)
+
+    sizes = accelerator._fallback_sizes(10 * 1024 * 1024)
+
+    assert sizes == sorted(sizes, reverse=True)
+    assert 512 * 1024 in sizes
+    assert 256 * 1024 in sizes
+    assert 64 * 1024 in sizes
+    assert all(size < 10 * 1024 * 1024 for size in sizes)
+
+
+def test_accelerator_picks_a_2_mib_segment_for_a_small_file(tuned: None, origin) -> None:
+    url, _, _ = origin
+    accel = accelerator.open_accelerator(url, {}, label="test")
+    assert accel is not None
+    try:
+        assert accel.segment_size == 2 * 1024 * 1024
+    finally:
+        accel.close()
 
 
 def test_accelerator_serves_the_whole_body(tuned: None, origin) -> None:

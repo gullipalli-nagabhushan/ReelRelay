@@ -21,7 +21,7 @@ if load_dotenv is not None:
 logger = logging.getLogger(__name__)
 
 APP_NAME = "ReelRelay"
-APP_VERSION = "3.5.0"
+APP_VERSION = "3.6.0"
 APP_TAGLINE = "YouTube · Instagram · Facebook, straight to your device"
 
 
@@ -75,7 +75,14 @@ INFO_CACHE_SIZE = max(8, _env_int("INFO_CACHE_SIZE", 64))
 # and handed to ffmpeg through a localhost URL. Nothing is written to disk.
 PARALLEL_ENABLED = _env_bool("PARALLEL_DOWNLOADS", True)
 PARALLEL_CONNECTIONS = max(1, min(_env_int("PARALLEL_CONNECTIONS", 12), 32))
-PARALLEL_SEGMENT_MB = max(1, min(_env_int("PARALLEL_SEGMENT_MB", 4), 32))
+# Adaptive range size: grows with the file, clamped between 2 and 10 MiB. The
+# accelerator targets four segments per connection, so small downloads get more
+# parallelism while large ones spend fewer requests on setup.
+PARALLEL_SEGMENT_MIN_MB = max(1, min(_env_int("PARALLEL_SEGMENT_MIN_MB", 2), 16))
+PARALLEL_SEGMENT_MAX_MB = max(
+    PARALLEL_SEGMENT_MIN_MB,
+    min(_env_int("PARALLEL_SEGMENT_MAX_MB", 10), 64),
+)
 PARALLEL_WINDOW_MB = max(8, min(_env_int("PARALLEL_WINDOW_MB", 32), 512))
 # Hard cap shared by every active accelerator in the process.
 PARALLEL_MAX_CONNECTIONS = max(1, min(_env_int("PARALLEL_MAX_CONNECTIONS", 32), 128))
@@ -142,6 +149,8 @@ def summary() -> dict:
         "max_concurrent_downloads": MAX_CONCURRENT_DOWNLOADS,
         "parallel_downloads": PARALLEL_ENABLED,
         "parallel_connections": PARALLEL_CONNECTIONS,
+        "parallel_segment_min_mb": PARALLEL_SEGMENT_MIN_MB,
+        "parallel_segment_max_mb": PARALLEL_SEGMENT_MAX_MB,
         "parallel_max_connections": PARALLEL_MAX_CONNECTIONS,
         "cookies_configured": bool(COOKIES_FILE),
         "proxy_configured": bool(PROXY),

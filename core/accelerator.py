@@ -45,6 +45,11 @@ _READ_CHUNK = 256 * 1024
 # bounded range. When a large range is refused we fall back to these sizes.
 _SEGMENT_FALLBACKS = (512 * 1024, 256 * 1024, 64 * 1024)
 _MIN_SPLIT_BYTES = 64 * 1024
+_MIB = 1024 * 1024
+# Four pieces per connection keeps every worker fed with more than one request
+# and absorbs the tail when some connections finish early. For 12 connections
+# the floor is therefore reached at 96 MiB and the 10 MiB ceiling at 480 MiB.
+_SEGMENTS_PER_CONNECTION = 4
 
 _slot_lock = threading.Lock()
 _slot_semaphore: threading.BoundedSemaphore | None = None
@@ -145,6 +150,42 @@ def _parse_range(header: str | None, total: int) -> tuple[int, int, bool] | None
     if start >= total or start > end:
         return None
     return start, end, True
+
+
+def _segment_size_for(total: int, connections: int) -> int:
+    """Choose a range size that grows with the download.
+
+    The target is four segments per connection. Smaller files therefore use the
+    2 MiB floor, which gives more parallel pieces, while large files grow toward
+    the 10 MiB ceiling to amortise request setup and TCP slow start. The value is
+    rounded down to a whole MiB so segment boundaries stay predictable.
+    """
+    total = max(1, int(total))
+    minimum = max(1, int(config.PARALLEL_SEGMENT_MIN_MB)) * _MIB
+    maximum = max(minimum, int(config.PARALLEL_SEGMENT_MAX_MB) * _MIB)
+    if total <= minimum:
+        return total
+
+    target = max(1, int(connections)) * _SEGMENTS_PER_CONNECTION
+    size = (total // target // _MIB) * _MIB
+    return max(minimum, min(size, maximum, total))
+
+
+def _fallback_sizes(segment_size: int) -> list[int]:
+    """Smaller spans to try when an origin refuses the chosen range.
+
+    Halving is combined with the known googlevideo-friendly sizes so a strict
+    origin is found quickly without probing every possible value.
+    """
+    candidates = set(_SEGMENT_FALLBACKS)
+    size = max(_MIN_SPLIT_BYTES, int(segment_size))
+    while size > _MIN_SPLIT_BYTES:
+        size = max(_MIN_SPLIT_BYTES, size // 2)
+        candidates.add(size)
+    return sorted(
+        (candidate for candidate in candidates if candidate < segment_size),
+        reverse=True,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -497,6 +538,7 @@ class Accelerator:
         self.url = f"http://127.0.0.1:{server.server_address[1]}{server.config.path}"
         self.total = server.config.total
         self.connections = server.config.connections
+        self.segment_size = server.config.segment_size
 
     def close(self) -> None:
         if self._closed:
@@ -540,11 +582,10 @@ def open_accelerator(
     if not supported or total is None or total <= 0:
         return None
 
-    segment_size = min(
-        max(256 * 1024, int(config.PARALLEL_SEGMENT_MB) * 1024 * 1024), total
-    )
+    connections = max(1, int(config.PARALLEL_CONNECTIONS)) if config.PARALLEL_ENABLED else 1
+    segment_size = _segment_size_for(total, connections)
     if not _accepts_span(url, headers, segment_size, total):
-        for candidate in _SEGMENT_FALLBACKS:
+        for candidate in _fallback_sizes(segment_size):
             smaller = min(candidate, total)
             if smaller >= segment_size:
                 continue
@@ -558,7 +599,6 @@ def open_accelerator(
             )
             return None
 
-    connections = max(1, int(config.PARALLEL_CONNECTIONS)) if config.PARALLEL_ENABLED else 1
     window = max(2, int(config.PARALLEL_WINDOW_MB) * 1024 * 1024 // segment_size)
     # Every connection needs a segment of look-ahead, otherwise the window
     # silently throttles concurrency below PARALLEL_CONNECTIONS.

@@ -284,8 +284,9 @@ are optional; `python-dotenv` loads `.env` automatically at startup.
 | `MAX_CONCURRENT_DOWNLOADS` | `4` | Simultaneous streams. Extra requests receive `429`. |
 | `PARALLEL_DOWNLOADS` | `true` | Fetch streams over several connections; `false` uses one connection through the same bounded-range proxy. |
 | `PARALLEL_CONNECTIONS` | `12` | Range connections per stream (1-32). |
-| `PARALLEL_SEGMENT_MB` | `4` | Size of each ranged segment in MiB (1-32). |
-| `PARALLEL_WINDOW_MB` | `32` | In-memory look-ahead window per stream (8-512 MiB); at least one segment per connection |
+| `PARALLEL_SEGMENT_MIN_MB` | `2` | Smallest ranged segment in MiB; used for small files (1-16). |
+| `PARALLEL_SEGMENT_MAX_MB` | `10` | Largest ranged segment in MiB; large files grow toward this ceiling (>= min, up to 64). |
+| `PARALLEL_WINDOW_MB` | `32` | In-memory look-ahead window per stream (8-512 MiB); at least one segment per connection, so large segments raise the effective window |
 | `PARALLEL_MAX_CONNECTIONS` | `32` | Process-wide cap across every active stream (1-128). |
 | `INFO_CACHE_TTL` | `600` | Seconds a yt-dlp metadata result is reused. |
 | `INFO_CACHE_SIZE` | `64` | Maximum cached videos. |
@@ -532,11 +533,16 @@ plain `USLT` field, adds a timed `SYLT` frame and stores the LRC text in
 - A `threading.BoundedSemaphore` limits active downloads to
   `MAX_CONCURRENT_DOWNLOADS`; excess requests get HTTP `429`.
 - Streams go through `core/accelerator.py`: a pool of `PARALLEL_CONNECTIONS`
-  workers fetches 4 MiB `Range` segments into a `PARALLEL_WINDOW_MB` memory
-  window, and ffmpeg or the relay reads the result from a token-guarded
-  `127.0.0.1` URL. Bounded segments avoid origins that reject ffmpeg's
-  open-ended range with HTTP 403; the proxy shrinks a segment when a large span
-  is refused and uses one connection when `PARALLEL_DOWNLOADS=false`.
+  workers fetches `Range` segments into a `PARALLEL_WINDOW_MB` memory window,
+  and ffmpeg or the relay reads the result from a token-guarded `127.0.0.1`
+  URL. The segment size adapts to the file, targeting about four segments per
+  connection between `PARALLEL_SEGMENT_MIN_MB` (2) and
+  `PARALLEL_SEGMENT_MAX_MB` (10): small files keep small pieces for more
+  parallelism, while multi-gigabyte 8K files use fewer, larger requests to
+  amortise request setup and TCP slow start. Bounded segments avoid origins that
+  reject ffmpeg's open-ended range with HTTP 403; the proxy shrinks a segment
+  when a large span is refused and uses one connection when
+  `PARALLEL_DOWNLOADS=false`.
   `PARALLEL_MAX_CONNECTIONS` caps the whole process, and the proxy shuts down
   with the stream. Nothing touches the disk.
 - yt-dlp extraction runs in Starlette's threadpool so the event loop stays
