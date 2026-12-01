@@ -271,7 +271,7 @@ async def preview(request: Request, media_url: str = Form(...)):
         return _error_response(
             request,
             "That does not look like a supported video link.",
-            hint="Paste a YouTube, Instagram or Facebook video, Shorts or Reel link.",
+            hint="Paste a YouTube, Instagram or Facebook video, Shorts, Reel or photo-post link.",
         )
 
     try:
@@ -392,7 +392,7 @@ async def api_info(request: Request, url: str = Query(..., min_length=3)):
 async def api_prepare(
     request: Request,
     url: str = Query(..., min_length=3),
-    kind: str = Query("video", pattern="^(video|audio)$"),
+    kind: str = Query("video", pattern="^(video|audio|image)$"),
     token: str | None = Query(None, max_length=64),
     option: str | None = Query(None, max_length=80),
     height: int | None = Query(None, ge=144, le=4320),
@@ -596,7 +596,7 @@ async def api_tags(
 async def download(
     request: Request,
     url: str = Query(..., min_length=3),
-    kind: str = Query("video", pattern="^(video|audio)$"),
+    kind: str = Query("video", pattern="^(video|audio|image)$"),
     token: str | None = Query(None, max_length=64),
     option: str | None = Query(None, max_length=80),
     height: int | None = Query(None, ge=144, le=4320),

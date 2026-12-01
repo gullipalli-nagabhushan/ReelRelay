@@ -5,13 +5,17 @@ from __future__ import annotations
 import pytest
 
 from core import ai_lyrics, config, lyrics
+import core.ytdlp as ytdlp
 from core.download import _ffmpeg_input, _metadata_args, build_plan, plan_preview
 from core.ytdlp import (
     UnavailableError,
     build_audio_options,
+    build_image_options,
     build_video_options,
+    build_view,
     find_audio_format,
     find_video_format,
+    get_info,
     pick_preview_option,
 )
 
@@ -89,6 +93,7 @@ def test_audio_catalog_original_and_converted(sample_info: dict, ffmpeg_enabled:
     assert "mp3_320" in profiles
     assert profiles["mp3_320"]["recommended"] is True
     assert profiles["flac"]["cover"] is True
+    assert profiles["m4a_256"]["cover"] is False
     assert profiles["wav"]["tags"] is True
 
 
@@ -463,3 +468,179 @@ def test_preview_returns_none_for_audio_only(sample_info: dict) -> None:
 
     assert pick_preview_option(audio_only) is None
     assert plan_preview(audio_only) is None
+
+
+def _photo_info(*, carousel: bool = False) -> dict:
+    first = {
+        "id": "photo1",
+        "formats": [],
+        "thumbnails": [
+            {"url": "https://cdn.example/photo1_s150.jpg"},
+            {"url": "https://cdn.example/photo1.jpg"},
+        ],
+    }
+    info = {
+        "id": "photo1",
+        "_video_id": "photo1",
+        "_platform": "instagram",
+        "_source_url": "https://www.instagram.com/p/photo1/",
+        "title": "Video by nasa",
+        "channel": "nasa",
+        "uploader": "nasa",
+        "duration": 0,
+        "description": "A photo from space.",
+        "webpage_url": "https://www.instagram.com/p/photo1/",
+        "thumbnail": "https://cdn.example/photo1.jpg",
+        "thumbnails": first["thumbnails"],
+        "formats": [],
+        "_media_kind": "image",
+    }
+    if carousel:
+        info["_entries"] = [
+            first,
+            {
+                "id": "photo2",
+                "formats": [],
+                "thumbnails": [
+                    {"url": "https://cdn.example/photo2_s150.jpg"},
+                    {"url": "https://cdn.example/photo2.jpg"},
+                ],
+            },
+        ]
+    return info
+
+
+def test_photo_posts_offer_the_full_size_image() -> None:
+    info = _photo_info()
+
+    options = build_image_options(info)
+
+    assert len(options) == 1
+    assert options[0]["label"] == "Photo"
+    assert options[0]["ext"] == "jpg"
+    assert options[0]["_url"] == "https://cdn.example/photo1.jpg"
+
+
+def test_unsized_instagram_candidates_prefer_the_original_upload() -> None:
+    info = _photo_info()
+    info["thumbnails"] = [
+        {"url": "https://cdn.example/photo1_s150.jpg"},
+        {"url": "https://cdn.example/photo1_full.webp"},
+    ]
+
+    options = build_image_options(info)
+
+    assert options[0]["_url"] == "https://cdn.example/photo1_full.webp"
+    assert options[0]["ext"] == "webp"
+
+
+def test_carousel_posts_list_every_photo() -> None:
+    info = _photo_info(carousel=True)
+
+    options = build_image_options(info)
+
+    assert [option["label"] for option in options] == ["Image 1", "Image 2"]
+    assert [option["_url"] for option in options] == [
+        "https://cdn.example/photo1.jpg",
+        "https://cdn.example/photo2.jpg",
+    ]
+
+
+def test_video_posts_expose_a_cover_image(sample_info: dict) -> None:
+    options = build_image_options(sample_info)
+
+    assert len(options) == 1
+    assert options[0]["label"] == "Cover image"
+    assert options[0]["_url"].startswith("https://i.ytimg.com/")
+
+
+def test_image_post_view_has_photos_and_no_player(sample_info: dict, ffmpeg_enabled: None) -> None:
+    view = build_view(_photo_info())
+
+    assert view["media_kind"] == "image"
+    assert view["is_image_post"] is True
+    assert view["title"] == "Photo by nasa"
+    assert view["max_quality"] == "Photo"
+    assert view["preview_available"] is False
+    assert len(view["image_options"]) == 1
+    assert "_url" not in view["image_options"][0]
+
+
+def test_plan_image_relays_the_original_file() -> None:
+    plan = build_plan(_photo_info(), kind="image", option_id="image-0")
+
+    assert plan.kind == "image"
+    assert plan.mode == "image"
+    assert plan.filename == "Photo by nasa.jpg"
+    assert plan.media_type == "image/jpeg"
+    assert plan.stream_url == "https://cdn.example/photo1.jpg"
+
+
+def test_carousel_plan_numbers_each_photo() -> None:
+    plan = build_plan(_photo_info(carousel=True), kind="image", option_id="image-1")
+
+    assert plan.filename == "Post by nasa 2.jpg"
+    assert plan.stream_url == "https://cdn.example/photo2.jpg"
+
+
+class _FakeYDL:
+    payload: dict = {}
+    seen_options: dict = {}
+
+    def __init__(self, options: dict) -> None:
+        self.seen_options = dict(options)
+        _FakeYDL.seen_options = self.seen_options
+
+    def __enter__(self) -> "_FakeYDL":
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+    def extract_info(self, url: str, download: bool = False) -> dict:
+        return self.payload
+
+
+def test_get_info_accepts_an_image_only_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeYDL.payload = {
+        "_type": "video",
+        "id": "DBZvBLVppuY",
+        "title": "Video by nasa",
+        "uploader": "nasa",
+        "thumbnails": [{"url": "https://cdn.example/photo1.jpg"}],
+        "formats": [],
+    }
+    monkeypatch.setattr(ytdlp.yt_dlp, "YoutubeDL", _FakeYDL)
+
+    info = get_info("https://www.instagram.com/p/DBZvBLVppuY/", use_cache=False)
+
+    assert _FakeYDL.seen_options["ignore_no_formats_error"] is True
+    assert info["_media_kind"] == "image"
+    assert info["_platform"] == "instagram"
+
+
+def test_get_info_keeps_every_carousel_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeYDL.payload = {
+        "_type": "playlist",
+        "id": "DFN1xMfPHdK",
+        "title": "Video by nasa",
+        "entries": [
+            {
+                "id": "photo1",
+                "formats": [],
+                "thumbnails": [{"url": "https://cdn.example/photo1.jpg"}],
+            },
+            {
+                "id": "video2",
+                "formats": [{"format_id": "18", "ext": "mp4", "vcodec": "h264", "acodec": "aac"}],
+                "thumbnails": [{"url": "https://cdn.example/video2.jpg"}],
+            },
+        ],
+    }
+    monkeypatch.setattr(ytdlp.yt_dlp, "YoutubeDL", _FakeYDL)
+
+    info = get_info("https://www.instagram.com/p/DFN1xMfPHdK/", use_cache=False)
+
+    assert [entry["id"] for entry in info["_entries"]] == ["photo1", "video2"]
+    assert info["id"] == "video2"
+    assert info["_media_kind"] == "video"

@@ -24,6 +24,7 @@ from .ytdlp import (
     UnavailableError,
     audio_mime,
     build_audio_options,
+    build_image_options,
     build_video_options,
     caption_summary,
     find_audio_format,
@@ -468,6 +469,53 @@ def plan_video(
     )
 
 
+def plan_image(
+    info: dict[str, Any],
+    *,
+    option_id: str | None,
+    tags_override: dict[str, str] | None,
+) -> DownloadPlan:
+    """Build a plan for one photo, carousel image or video cover image."""
+    options = build_image_options(info)
+    option = next((item for item in options if item["id"] == option_id), None)
+    if option is None:
+        raise UnavailableError(
+            "That image is no longer available. Refresh the preview and choose it again."
+        )
+
+    platform = str(info.get("_platform") or "youtube").lower()
+    tags = _normalise_tags(info, tags_override)
+    base = _base_name(info, tags)
+    if len(options) > 1:
+        base = f"{base} {int(option.get('index') or 0) + 1}"
+    filename = f"{base}.{option['ext']}"
+
+    headers = _stream_headers(
+        {"http_headers": option.get("_headers") or {}},
+        platform,
+    )
+    return DownloadPlan(
+        kind="image",
+        mode="image",
+        filename=sanitize_filename(filename, 180),
+        media_type=str(option.get("media_type") or "image/jpeg"),
+        label=str(option.get("label") or "Image"),
+        quality=str(option.get("quality") or "Photo"),
+        size_label=str(option.get("size_label") or "Original size"),
+        platform=platform,
+        notes=["The image is relayed as-is at its original resolution."],
+        content_length=None,
+        estimated_total=None,
+        stream_url=str(option["_url"]),
+        headers=headers,
+        container=str(option["ext"]),
+        lyrics=lyrics.describe(
+            lyrics.SOURCE_VIDEO,
+            detail="Image downloads do not embed tags or lyrics.",
+        ),
+    )
+
+
 def plan_preview(info: dict[str, Any]) -> DownloadPlan | None:
     """Build a small, browser-playable plan for the inline preview player.
 
@@ -623,7 +671,9 @@ def plan_audio(
     if profile == "mp3_320" or profile == "mp3_192":
         notes.append("Cover art and tags are injected into the stream as it is sent.")
     if profile == "m4a_256":
-        notes.append("Tags are embedded; cover art is not supported in streamed M4A — use MP3 or FLAC for artwork.")
+        notes.append(
+            "Tags and lyrics are embedded; streamed M4A cannot carry cover art — use MP3 or FLAC for artwork."
+        )
     if profile == "wav":
         notes.append("WAV supports basic title/artist/album/date/genre/track/copyright tags only — no cover art, lyrics or composer.")
     if definition["lossless"]:
@@ -818,6 +868,13 @@ def _combine_cleanups(
 
 def prepare_stream(plan: DownloadPlan) -> PreparedStream:
     """Open the underlying stream. Blocking; call from a worker thread."""
+    if plan.mode == "image":
+        if not plan.stream_url:
+            raise DownloadError("No image URL was resolved for this download.")
+        # Images are small and normally served with a plain 200; relaying them
+        # directly avoids the extra range probes the media proxy performs.
+        return RelayStream(plan.stream_url, plan.headers).open()
+
     if plan.mode == "relay":
         if not plan.stream_url:
             raise DownloadError("No media URL was resolved for this download.")
@@ -967,6 +1024,12 @@ def build_plan(
             tags_override=tags,
         )
         plan.lyrics = lyrics.describe(lyrics.SOURCE_VIDEO)
+    elif kind == "image":
+        plan = plan_image(
+            info,
+            option_id=option_id,
+            tags_override=tags,
+        )
     elif kind == "audio":
         if not profile:
             profile = "mp3_320"

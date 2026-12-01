@@ -13,7 +13,11 @@
         </a>
         <div class="preview-topmeta">
             <span class="chip chip-strong"><i class="bi bi-play-btn"></i> {{ media.platform_label }}</span>
+            {% if media.video_options %}
             <span class="chip"><i class="bi bi-badge-hd"></i> {{ media.max_quality }} available</span>
+            {% elif media.is_image_post %}
+            <span class="chip"><i class="bi bi-images"></i> {{ media.image_count }} image{{ '' if media.image_count == 1 else 's' }}</span>
+            {% endif %}
             {% if media.audio_source != "—" %}<span class="chip"><i class="bi bi-soundwave"></i> {{ media.audio_source }}</span>{% endif %}
             {% if media.has_hdr %}<span class="chip"><i class="bi bi-brightness-high"></i> HDR</span>{% endif %}
             {% if media.has_60fps %}<span class="chip"><i class="bi bi-speedometer2"></i> 60 fps</span>{% endif %}
@@ -30,12 +34,15 @@
             {% endif %}
             <div class="cover-shine" aria-hidden="true"></div>
             <div class="cover-topline">
-                <span class="cover-pill">{{ media.max_quality }}</span>
+                {% if media.video_options %}<span class="cover-pill">{{ media.max_quality }}</span>{% endif %}
                 {% if media.is_music %}<span class="cover-pill cover-pill-soft"><i class="bi bi-music-note"></i> Music</span>{% endif %}
+                {% if media.is_image_post %}<span class="cover-pill"><i class="bi bi-images"></i> {{ media.image_count }}</span>{% endif %}
             </div>
+            {% if media.duration %}
             <div class="cover-bottomline">
                 <span class="cover-duration">{{ media.duration_formatted }}</span>
             </div>
+            {% endif %}
         </div>
 
         <div class="media-body">
@@ -140,25 +147,39 @@
         </div>
         {% endif %}
 
+        {% set active_tab = 'video' if media.video_options else ('audio' if media.audio_options else 'images') %}
         <ul class="nav nav-pills download-tabs" id="downloadTabs" role="tablist">
+            {% if media.video_options %}
             <li class="nav-item" role="presentation">
-                <button class="nav-link active" id="videoTabButton" data-bs-toggle="pill" data-bs-target="#videoTab"
-                        type="button" role="tab" aria-controls="videoTab" aria-selected="true">
+                <button class="nav-link{% if active_tab == 'video' %} active{% endif %}" id="videoTabButton" data-bs-toggle="pill" data-bs-target="#videoTab"
+                        type="button" role="tab" aria-controls="videoTab" aria-selected="{{ 'true' if active_tab == 'video' else 'false' }}">
                     <i class="bi bi-camera-video"></i> Video
                     <span class="tab-count">{{ media.video_options|length }}</span>
                 </button>
             </li>
+            {% endif %}
+            {% if media.audio_options %}
             <li class="nav-item" role="presentation">
-                <button class="nav-link" id="audioTabButton" data-bs-toggle="pill" data-bs-target="#audioTab"
-                        type="button" role="tab" aria-controls="audioTab" aria-selected="false">
+                <button class="nav-link{% if active_tab == 'audio' %} active{% endif %}" id="audioTabButton" data-bs-toggle="pill" data-bs-target="#audioTab"
+                        type="button" role="tab" aria-controls="audioTab" aria-selected="{{ 'true' if active_tab == 'audio' else 'false' }}">
                     <i class="bi bi-music-note-beamed"></i> Audio &amp; tags
                     <span class="tab-count">{{ media.audio_options|length }}</span>
                 </button>
             </li>
+            {% endif %}
+            {% if media.image_options %}
+            <li class="nav-item" role="presentation">
+                <button class="nav-link{% if active_tab == 'images' %} active{% endif %}" id="imagesTabButton" data-bs-toggle="pill" data-bs-target="#imagesTab"
+                        type="button" role="tab" aria-controls="imagesTab" aria-selected="{{ 'true' if active_tab == 'images' else 'false' }}">
+                    <i class="bi bi-images"></i> Images
+                    <span class="tab-count">{{ media.image_options|length }}</span>
+                </button>
+            </li>
+            {% endif %}
         </ul>
 
         <div class="tab-content download-tab-content">
-            <div class="tab-pane fade show active" id="videoTab" role="tabpanel" aria-labelledby="videoTabButton">
+            <div class="tab-pane fade{% if active_tab == 'video' %} show active{% endif %}" id="videoTab" role="tabpanel" aria-labelledby="videoTabButton">
                 {% if media.video_options %}
                 <div class="option-list">
                     {% for option in media.video_options %}
@@ -209,7 +230,7 @@
                 {% endif %}
             </div>
 
-            <div class="tab-pane fade" id="audioTab" role="tabpanel" aria-labelledby="audioTabButton">
+            <div class="tab-pane fade{% if active_tab == 'audio' %} show active{% endif %}" id="audioTab" role="tabpanel" aria-labelledby="audioTabButton">
                 <div class="tag-editor">
                     <div class="tag-editor-head">
                         <div>
@@ -386,6 +407,52 @@
                     <i class="bi bi-music-note"></i>
                     <h3>No audio streams available</h3>
                     <p>This link did not expose a usable audio stream.</p>
+                </div>
+                {% endif %}
+            </div>
+
+            <div class="tab-pane fade{% if active_tab == 'images' %} show active{% endif %}" id="imagesTab" role="tabpanel" aria-labelledby="imagesTabButton">
+                {% if media.image_options %}
+                <div class="option-list">
+                    {% for option in media.image_options %}
+                    <div class="option-row">
+                        <div class="option-quality">
+                            <span class="quality-tier">{{ option.label }}</span>
+                            <span class="quality-res">{{ option.detail }}</span>
+                        </div>
+                        <div class="option-body">
+                            <div class="chip-row">
+                                {% for badge in option.badges %}
+                                <span class="chip{% if loop.first %} chip-strong{% endif %}">{{ badge }}</span>
+                                {% endfor %}
+                            </div>
+                            <p class="option-note">
+                                Saved as a single image at its original resolution · <span>{{ option.size_label }}</span>
+                            </p>
+                        </div>
+                        <button type="button"
+                                class="btn btn-download download-trigger"
+                                data-kind="image"
+                                data-option="{{ option.id }}"
+                                data-quality="{{ option.quality }}"
+                                data-label="{{ option.label }} · {{ option.detail }}"
+                                data-size="{{ option.size_label }}">
+                            <i class="bi bi-download"></i>
+                            <span>.{{ option.ext }}</span>
+                        </button>
+                    </div>
+                    {% endfor %}
+                </div>
+                <p class="tab-footnote">
+                    <i class="bi bi-info-circle"></i>
+                    Instagram carousels list every photo separately. Video links expose their best thumbnail as a
+                    cover image, which is also used for audio artwork.
+                </p>
+                {% else %}
+                <div class="empty-state">
+                    <i class="bi bi-images"></i>
+                    <h3>No images available</h3>
+                    <p>This link did not expose a downloadable photo or cover image.</p>
                 </div>
                 {% endif %}
             </div>
@@ -901,10 +968,12 @@
             params.set('kind', button.dataset.kind || 'video');
             params.set('token', token);
 
-            if (button.dataset.kind === 'video') {
+            if (button.dataset.kind === 'video' || button.dataset.kind === 'image') {
                 if (button.dataset.option) params.set('option', button.dataset.option);
-                if (button.dataset.height) params.set('height', button.dataset.height);
-                if (button.dataset.container) params.set('container', button.dataset.container);
+                if (button.dataset.kind === 'video') {
+                    if (button.dataset.height) params.set('height', button.dataset.height);
+                    if (button.dataset.container) params.set('container', button.dataset.container);
+                }
             } else {
                 params.set('profile', button.dataset.profile || 'mp3_320');
                 if (button.dataset.formatId) params.set('format_id', button.dataset.formatId);

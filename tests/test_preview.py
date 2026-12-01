@@ -170,6 +170,33 @@ def test_api_prepare_forwards_extra_tags(client: TestClient) -> None:
     assert query["disc"] == ["1/2"]
 
 
+def test_api_prepare_accepts_an_image_option(client: TestClient) -> None:
+    payload = client.get(
+        "/api/prepare",
+        params={"url": URL, "kind": "image", "option": "image-0"},
+    ).json()
+
+    assert payload["ok"] is True
+    assert payload["plan"]["kind"] == "image"
+    assert payload["plan"]["mode"] == "image"
+
+    query = parse_qs(urlparse(payload["download_url"]).query)
+    assert query["kind"] == ["image"]
+    assert query["option"] == ["image-0"]
+
+
+def test_download_streams_an_image(client: TestClient) -> None:
+    response = client.get(
+        "/download",
+        params={"url": URL, "kind": "image", "option": "image-0", "embed_tags": "0"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].startswith("attachment;")
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.content == b"fake-video-bytes"
+
+
 def test_preview_audio_tab_has_ai_controls(client: TestClient) -> None:
     body = client.post("/preview", data={"media_url": URL}).text
 

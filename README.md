@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.4.1 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.5.0 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -46,12 +46,13 @@ user.
 
 | Capability | Details |
 | --- | --- |
-| Multi-platform | YouTube (videos, Shorts, Music), Instagram (reels, posts, IGTV), Facebook (videos, reels, watch) |
+| Multi-platform | YouTube (videos, Shorts, Music), Instagram (reels, video posts, photo posts, carousels, IGTV), Facebook (videos, reels, watch) |
 | Up to 8K | Every real stream the source exposes, bounded by `MAX_VIDEO_HEIGHT` (4320p by default) |
+| Photo posts | Instagram photos and carousel entries download individually at their original resolution |
 | Video codecs | H.264, H.265, AV1 and VP9; MP4/WebM containers; HDR and high-frame-rate detection |
 | Audio formats | Original stream, MP3 320/192, FLAC, M4A (AAC 256), WAV |
 | Metadata | Title, artist, album, composer, genre, year and track, editable before download |
-| Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture |
+| Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
 | Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; MP3, FLAC and M4A |
 | Optional AI | Opt-in Groq Whisper transcription and GPT-OSS description interpretation for lyrics and missing tags; the key stays server-side |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
@@ -327,7 +328,7 @@ because the app is expected to run on loopback.
 | `GET` | `/` | Landing page. |
 | `POST` | `/preview` | Form field `media_url`; renders the preview page. |
 | `GET` | `/preview/stream?url=…` | Small inline-playable rendition for the `<video>` player. |
-| `GET` | `/api/info?url=…` | JSON metadata and all video/audio options. |
+| `GET` | `/api/info?url=…` | JSON metadata and all video, audio and image options. |
 | `GET` | `/api/prepare` | Validate a download choice; returns a plan, token and URL. |
 | `GET` | `/api/lyrics?url=…&ai=1` | Resolve lyrics once (description, LRCLIB, then optional Groq) and cache the result. |
 | `GET` | `/api/tags?url=…` | Suggest missing tags from facts stated in the description. |
@@ -343,8 +344,10 @@ curl --get "http://127.0.0.1:8080/api/info" \
 ```
 
 The response contains `ok`, `data.video_options`, `data.audio_options`,
-normalized metadata, and capability flags such as `has_4k`, `has_hdr`,
-`has_60fps` and `ffmpeg_ok`.
+`data.image_options`, normalized metadata, and capability flags such as
+`has_4k`, `has_hdr`, `has_60fps` and `ffmpeg_ok`. Image entries carry labels and
+dimensions only; the signed URL stays on the server and is resolved again when
+the download starts.
 
 ### Prepare a download
 
@@ -438,6 +441,16 @@ ffmpeg reads the source URL(s) with reconnect flags and writes to `pipe:1`.
 Because the output is non-seekable, MP3 tags are prepended by `core/id3.py`
 instead of ffmpeg. FLAC cover art uses a short-lived JPEG temp file that is
 deleted immediately after the request.
+
+### Photo posts and cover images
+
+Instagram photo posts and carousels expose no video or audio formats, so the
+extractor asks yt-dlp to return the media metadata even when there is nothing
+playable. The photo URLs are the post's image candidates. The **Images** tab
+lists each carousel item separately and downloads it at its original
+resolution; video and audio links get one **Cover image** option built from the
+best thumbnail, which is the same artwork used for the audio tags. Images are
+relayed byte-for-byte and are never re-encoded.
 
 ### Audio tags and lyrics
 
@@ -752,7 +765,8 @@ Single-file video and original audio still work without ffmpeg.
 ### Can I download just the audio?
 
 Yes. Choose MP3, FLAC, M4A, WAV or the untouched original stream. MP3 and FLAC
-provide the most reliable cover art.
+provide the most reliable cover art; the **Images** tab also offers the cover
+image itself.
 
 ### Is downloading videos legal?
 

@@ -245,7 +245,7 @@ def resolve_source(raw_url: str | None) -> Source:
     platform = detect_platform(raw_url)
     if platform is None:
         raise ExtractionError(
-            "That link is not supported. Paste a YouTube, Instagram or Facebook video link."
+            "That link is not supported. Paste a YouTube, Instagram or Facebook video or photo-post link."
         )
 
     if platform == "youtube":
@@ -353,6 +353,10 @@ def _ydl_options() -> dict[str, Any]:
         "geo_bypass": True,
         "windowsfilenames": True,
         "ignoreerrors": False,
+        # Instagram photo posts have no video/audio formats at all. Without
+        # this flag yt-dlp would raise "There is no video in this post" before
+        # returning the image thumbnails, which are the photos themselves.
+        "ignore_no_formats_error": True,
     }
     if config.COOKIES_FILE:
         options["cookiefile"] = config.COOKIES_FILE
@@ -387,6 +391,15 @@ def _friendly_error(message: str, platform: str | None = None) -> str:
         if needle in lowered:
             return friendly
     return clean_text(message, 400) or f"{platform_label(platform)} did not return any media information."
+
+
+def _has_image(info: dict[str, Any]) -> bool:
+    """True when a post, or any carousel entry, exposes a usable image URL."""
+    if info.get("thumbnail"):
+        return True
+    if any(thumb.get("url") for thumb in (info.get("thumbnails") or [])):
+        return True
+    return any(_has_image(entry) for entry in (info.get("_entries") or []))
 
 
 def get_info(raw_url: str, *, use_cache: bool = True) -> dict[str, Any]:
@@ -425,13 +438,21 @@ def get_info(raw_url: str, *, use_cache: bool = True) -> dict[str, Any]:
         entries = [entry for entry in (info.get("entries") or []) if entry]
         if not entries:
             raise ExtractionError("This link does not contain a playable video.")
-        info = entries[0]
+        # Instagram carousels can mix photos and videos. Keep every entry so
+        # the image catalogue can list each photo, while the first video (or
+        # the first entry) supplies the primary metadata and formats.
+        primary = next((entry for entry in entries if entry.get("formats")), entries[0])
+        info = {**info, **primary, "_entries": entries}
 
     if info.get("live_status") in ("is_live", "is_upcoming"):
         raise ExtractionError("Live streams are not supported. Try again once the stream is published.")
 
     if not info.get("formats"):
-        raise ExtractionError("No downloadable formats were found for this link.")
+        if source.platform != "instagram" or not _has_image(info):
+            raise ExtractionError("No downloadable formats were found for this link.")
+        info["_media_kind"] = "image"
+    else:
+        info["_media_kind"] = "video"
 
     info["_video_id"] = source.video_id or str(info.get("id") or "")
     info["_platform"] = source.platform
@@ -535,7 +556,14 @@ def _derive_composer(info: dict[str, Any], artist: str) -> tuple[str, str]:
 def normalize_metadata(info: dict[str, Any]) -> dict[str, Any]:
     """Turn a raw yt-dlp dict into the values used by templates and tags."""
     platform = str(info.get("_platform") or "youtube").lower()
+    media_kind = str(info.get("_media_kind") or ("video" if info.get("formats") else "image"))
+    is_image_post = media_kind == "image"
     artist, song_title = _derive_artist_and_song(info)
+    title = clean_text(info.get("title") or "Unknown Title", 240)
+    if is_image_post and platform == "instagram" and title.lower().startswith("video by "):
+        # yt-dlp labels every Instagram post "Video by …", including photos.
+        prefix = "Post by " if len(info.get("_entries") or []) > 1 else "Photo by "
+        title = prefix + title[9:]
     if platform != "youtube":
         creator = clean_text(
             info.get("uploader")
@@ -545,7 +573,7 @@ def normalize_metadata(info: dict[str, Any]) -> dict[str, Any]:
             120,
         )
         artist = creator
-        song_title = clean_text(info.get("title") or "Untitled", 240)
+        song_title = title if is_image_post else clean_text(info.get("title") or "Untitled", 240)
 
     composer, composer_source = _derive_composer(info, artist)
 
@@ -611,9 +639,11 @@ def normalize_metadata(info: dict[str, Any]) -> dict[str, Any]:
         "channel_label": channel_label,
         "url": webpage_url,
         "input_url": source_url,
-        "title": clean_text(info.get("title") or "Unknown Title", 240),
+        "title": title,
         "song_title": song_title,
         "artist": artist,
+        "media_kind": media_kind,
+        "is_image_post": is_image_post,
         "album": clean_text(info.get("album") or "", 160),
         "album_artist": _join_meta(
             info.get("album_artist") or info.get("album_artists") or artist, 160
@@ -1309,11 +1339,124 @@ def build_audio_options(info: dict[str, Any]) -> list[dict[str, Any]]:
     return options
 
 
+_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def _image_extension(url: str) -> str:
+    path = urlparse(url).path.lower()
+    for suffix in _IMAGE_EXTS:
+        if path.endswith(suffix):
+            return "jpg" if suffix in (".jpg", ".jpeg") else suffix[1:]
+    return "jpg"
+
+
+def _image_media_type(ext: str) -> str:
+    return {
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+        "webp": "image/webp",
+    }.get(ext, "image/jpeg")
+
+
+def _best_image(info: dict[str, Any]) -> dict[str, Any] | None:
+    thumbnails = [thumb for thumb in (info.get("thumbnails") or []) if thumb.get("url")]
+    if not thumbnails and info.get("thumbnail"):
+        thumbnails = [{"url": info["thumbnail"]}]
+    if not thumbnails:
+        return None
+    # yt-dlp lists the full-size Instagram image last. When dimensions are
+    # known the largest area wins, with JPEG preferred at the same size because
+    # every tag reader understands it. Unsized Instagram candidates are ordered
+    # smallest to largest, so the last one is the original upload.
+    def rank(pair: tuple[int, dict[str, Any]]) -> tuple[int, ...]:
+        index, thumb = pair
+        area = (thumb.get("width") or 0) * (thumb.get("height") or 0)
+        if not area:
+            return (0, index)
+        path = str(thumb.get("url") or "").lower().split("?")[0]
+        jpeg = 1 if path.endswith((".jpg", ".jpeg")) else 0
+        return (area, jpeg, index)
+
+    return max(enumerate(thumbnails), key=rank)[1]
+
+
+def _image_key(url: str) -> str:
+    return urlparse(url).path.rsplit("/", 1)[-1].lower()
+
+
+def build_image_options(info: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return downloadable photos, including a cover image for video posts.
+
+    Instagram photo posts have no ``formats``; their photos are the
+    ``thumbnails`` yt-dlp returns. Carousels keep every entry in ``_entries``.
+    A normal video/audio link still gets one ``Cover image`` option built from
+    its best thumbnail, which is what users mean by the post's cover page.
+    """
+    entries = info.get("_entries") or [info]
+    total_entries = len(entries)
+    options: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for entry in entries:
+        image = _best_image(entry)
+        if not image:
+            continue
+        url = str(image.get("url") or "")
+        key = _image_key(url)
+        if not url or key in seen:
+            continue
+        seen.add(key)
+
+        width = int(image.get("width") or 0)
+        height = int(image.get("height") or 0)
+        ext = _image_extension(url)
+        cover = bool(entry.get("formats")) or (total_entries == 1 and bool(info.get("formats")))
+        index = len(options)
+        if cover:
+            label = "Cover image"
+            quality = "Cover"
+        elif total_entries > 1:
+            label = f"Image {index + 1}"
+            quality = f"Photo {index + 1} of {total_entries}"
+        else:
+            label = "Photo"
+            quality = "Photo"
+
+        dimensions = f"{width}×{height}" if width and height else ""
+        detail = f"{dimensions} {ext.upper()}".strip() if dimensions else f"{ext.upper()} image"
+        badges = [ext.upper()]
+        if dimensions:
+            badges.append(dimensions)
+        options.append(
+            {
+                "id": f"image-{index}",
+                "kind": "image",
+                "label": label,
+                "quality": quality,
+                "detail": detail,
+                "ext": ext,
+                "media_type": _image_media_type(ext),
+                "width": width,
+                "height": height,
+                "index": index,
+                "size_label": dimensions or "Original size",
+                "badges": badges,
+                # Private keys: build_view strips them before JSON/templates.
+                "_url": url,
+                "_headers": entry.get("http_headers") or info.get("http_headers") or {},
+            }
+        )
+
+    return options
+
+
 def build_view(info: dict[str, Any]) -> dict[str, Any]:
     """Everything the preview page and JSON API need."""
     metadata = normalize_metadata(info)
     video_options = build_video_options(info)
     audio_options = build_audio_options(info)
+    image_options = build_image_options(info)
     source = _best_audio(info)
     progressive = None if source else _best_progressive_video(info)
 
@@ -1367,12 +1510,28 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
         logger.exception("AI availability check failed for %s", metadata.get("url"))
         ai_status = {"enabled": False, "lyrics_enabled": False, "tags_enabled": False}
 
+    # Signed image URLs and request headers stay server-side; the page only
+    # needs the labels and dimensions. A fresh signed URL is resolved again
+    # when the user actually confirms the download.
+    public_images = [
+        {key: value for key, value in option.items() if not key.startswith("_")}
+        for option in image_options
+    ]
+    max_quality = (
+        _quality_name(max_height)
+        if max_height
+        else ("Photo" if metadata["is_image_post"] else "-")
+    )
+
     metadata.update(
         {
             "video_options": video_options,
             "audio_options": audio_options,
+            "image_options": public_images,
+            "image_count": len(public_images),
+            "has_images": bool(public_images),
             "max_height": max_height,
-            "max_quality": _quality_name(max_height) if max_height else "-",
+            "max_quality": max_quality,
             "has_4k": max_height >= 2160,
             "has_hdr": has_hdr,
             "has_60fps": has_60fps,

@@ -9,6 +9,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Instagram photo posts and carousels. Image-only posts no longer fail with
+  "There is no video in this post"; the extractor keeps their image candidates,
+  the per-post title becomes "Photo by …" (or "Post by …" for a carousel), and a
+  new **Images** tab lists every carousel item at its original resolution.
+- Cover-image downloads in the web app. Any video or audio link now also offers
+  its best thumbnail as a **Cover image** in the **Images** tab, and the same
+  artwork is embedded in MP3 and FLAC audio.
 - Optional AI lyrics and tag enrichment in the web app, powered by Groq and
   disabled unless a checkbox is ticked. `whisper-large-v3` transcribes up to
   10 minutes of audio and returns timed LRC lines; `openai/gpt-oss-20b` checks
