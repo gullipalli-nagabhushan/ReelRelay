@@ -28,7 +28,12 @@
     <string name="audio_empty">No audio stream was found for this link.</string>
     <string name="images_empty">No images were found for this link.</string>
     <string name="video_note">MP4 / H.264 plays on almost every device. VP9 and AV1 give better quality per byte.</string>
-    <string name="audio_note">Audio keeps the video title, channel and source link. MP3 and FLAC also embed cover art.</string>
+    <string name="audio_note">Audio keeps the video title, channel and source link. MP3, FLAC and M4A also embed cover art.</string>
+    <string name="cover_shape_label">Cover shape</string>
+    <string name="cover_shape_auto">Auto</string>
+    <string name="cover_shape_landscape">Landscape</string>
+    <string name="cover_shape_portrait">Portrait</string>
+    <string name="cover_shape_note">Auto follows the thumbnail. Landscape is 16:9, portrait is 9:16.</string>
     <string name="downloaded_status">Downloaded</string>
     <string name="downloading_status">Downloading…</string>
     <string name="home_hint">Paste a link above to see video, audio and image options.</string>

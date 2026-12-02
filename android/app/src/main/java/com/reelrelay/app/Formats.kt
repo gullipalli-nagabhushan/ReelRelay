@@ -32,6 +32,8 @@ data class FormatChoice(
     val recommended: Boolean = false,
     /** Display height for video rows, `0` for audio. */
     val height: Int = 0,
+    /** Source duration in seconds, used to report ffmpeg merge progress. */
+    val durationSeconds: Int = 0,
 ) {
     fun selectionLabel(): String = if (recommended) "★ $label" else label
 
@@ -66,11 +68,12 @@ data class MediaSummary(
     val imageCount: Int get() = images.size
 
     /** Tags the downloader writes into an audio file for this media. */
-    fun audioMeta(): AudioMeta = AudioMeta(
+    fun audioMeta(coverShape: String = "auto"): AudioMeta = AudioMeta(
         title = title,
         artist = uploader,
         sourceUrl = webpageUrl,
         coverCandidates = coverCandidates,
+        coverShape = coverShape,
     )
 }
 
@@ -108,6 +111,8 @@ data class AudioMeta(
     val artist: String,
     val sourceUrl: String,
     val coverCandidates: List<String> = emptyList(),
+    /** "auto", "landscape", "portrait" or "square". */
+    val coverShape: String = "auto",
 ) {
     val coverUrl: String? get() = coverCandidates.firstOrNull()
 
@@ -567,6 +572,7 @@ private fun buildVideoChoices(
                 video = downloadSource(video, info, duration),
                 audio = downloadSource(audio, info, duration),
                 height = height,
+                durationSeconds = duration,
             )
             madeForHeight++
         }
@@ -596,6 +602,7 @@ private fun buildVideoChoices(
             formatSelector = id,
             video = downloadSource(prog, info, duration),
             height = height,
+            durationSeconds = duration,
         )
     }
 
@@ -656,6 +663,7 @@ private fun buildAudioChoices(
             ),
             formatSelector = sourceSelector,
             audio = sourceDownload,
+            durationSeconds = duration,
         )
     }
 
@@ -678,6 +686,7 @@ private fun buildAudioChoices(
             // not receive a meaningless "-audio-quality".
             extractAudioBitrate = if (profile.lossless) 0 else profile.bitrate,
             audio = sourceDownload,
+            durationSeconds = duration,
         )
     }
 

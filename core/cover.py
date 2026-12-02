@@ -1,11 +1,11 @@
 """Cover-art retrieval.
 
 The video thumbnail is fetched through the local app (so the user's browser
-never needs to talk to Google) and normalised to a square JPEG, which is what
-every tag reader understands and what phone players expect. The image is kept
-in memory; nothing is written to disk unless ffmpeg explicitly needs a file
-input (FLAC cover embedding), in which case a short-lived temp file is created
-and deleted immediately.
+never needs to talk to Google) and normalised to a JPEG cropped to the shape
+the Audio tab asked for: square, 16:9 landscape or 9:16 portrait. The image is
+kept in memory; nothing is written to disk unless ffmpeg explicitly needs a
+file input (FLAC cover embedding), in which case a short-lived temp file is
+created and deleted immediately.
 """
 
 from __future__ import annotations
@@ -21,6 +21,43 @@ from . import config
 logger = logging.getLogger(__name__)
 
 _MAX_COVER_BYTES = 12 * 1024 * 1024
+
+# The shapes a caller may request. "auto" is resolved from the source aspect
+# ratio: wide artwork stays landscape, tall artwork stays portrait and nearly
+# square artwork keeps the safe square tile every player understands.
+COVER_SHAPES = ("auto", "landscape", "portrait", "square")
+
+
+def _source_dimensions(info: dict[str, Any]) -> tuple[int, int]:
+    """Best guess at the source image/video aspect, in pixels."""
+    width = int(info.get("width") or 0)
+    height = int(info.get("height") or 0)
+    if width > 0 and height > 0:
+        return width, height
+    best: tuple[int, int] | None = None
+    for thumb in info.get("thumbnails") or []:
+        thumb_width = int(thumb.get("width") or 0)
+        thumb_height = int(thumb.get("height") or 0)
+        if thumb_width <= 0 or thumb_height <= 0:
+            continue
+        if best is None or thumb_width * thumb_height > best[0] * best[1]:
+            best = (thumb_width, thumb_height)
+    return best or (0, 0)
+
+
+def resolve_shape(shape: str | None, info: dict[str, Any]) -> str:
+    """Turn ``auto`` into the most suitable concrete cover shape."""
+    normalized = str(shape or "auto").strip().lower()
+    if normalized in ("landscape", "portrait", "square"):
+        return normalized
+    width, height = _source_dimensions(info)
+    if width and height:
+        ratio = width / height
+        if ratio >= 1.2:
+            return "landscape"
+        if ratio <= (1 / 1.2):
+            return "portrait"
+    return "square"
 
 
 def cover_candidates(info: dict[str, Any]) -> list[str]:
@@ -49,17 +86,23 @@ def cover_candidates(info: dict[str, Any]) -> list[str]:
     return urls
 
 
-def _to_jpeg(data: bytes) -> bytes | None:
-    """Convert any image bytes to a square JPEG using ffmpeg.
+def _to_jpeg(data: bytes, shape: str = "square") -> bytes | None:
+    """Convert any image bytes to a JPEG of the requested shape using ffmpeg.
 
-    Phone players draw album art in a square tile. A 16:9 thumbnail handed to
-    them uncropped is stretched (a vertical poster becomes tall and thin), so
-    the centre square is all that is kept. For a pillarboxed poster this also
-    removes exactly the side bars. Without ffmpeg a JPEG is still usable as-is;
+    Phone players draw album art in a tile. A 16:9 thumbnail handed to them
+    uncropped is stretched (a vertical poster becomes tall and thin), so the
+    image is centre-cropped to the chosen aspect: square (the safe default),
+    16:9 landscape or 9:16 portrait. Commas inside ``min()`` must be escaped
+    for ffmpeg's filter parser. Without ffmpeg a JPEG is still usable as-is;
     other formats cannot be converted.
     """
     if not config.FFMPEG:
         return data if data[:2] == b"\xff\xd8" else None
+    filters = {
+        "square": "crop=min(iw\\,ih):min(iw\\,ih)",
+        "landscape": "crop=min(iw\\,ih*16/9):min(ih\\,iw*9/16)",
+        "portrait": "crop=min(iw\\,ih*9/16):min(ih\\,iw*16/9)",
+    }
     try:
         result = subprocess.run(
             [
@@ -71,9 +114,8 @@ def _to_jpeg(data: bytes) -> bytes | None:
                 "pipe:0",
                 "-frames:v",
                 "1",
-                # Commas inside min() must be escaped for ffmpeg's filter parser.
                 "-vf",
-                "crop=min(iw\\,ih):min(iw\\,ih)",
+                filters.get(shape, filters["square"]),
                 "-c:v",
                 "mjpeg",
                 "-q:v",
@@ -96,8 +138,9 @@ def _to_jpeg(data: bytes) -> bytes | None:
     return result.stdout
 
 
-def fetch_cover(info: dict[str, Any]) -> bytes | None:
-    """Download the best available cover art as JPEG bytes."""
+def fetch_cover(info: dict[str, Any], shape: str = "square") -> bytes | None:
+    """Download the best available cover art as JPEG bytes of [shape]."""
+    shape = resolve_shape(shape, info)
     platform = str(info.get("_platform") or "youtube").lower()
     referer = {
         "youtube": config.YOUTUBE_REFERER,
@@ -125,7 +168,7 @@ def fetch_cover(info: dict[str, Any]) -> bytes | None:
                 content_type = response.headers.get("content-type", "").lower()
                 if not content_type.startswith("image/") and not data[:4].startswith(b"\x89PNG"):
                     continue
-                jpeg = _to_jpeg(data)
+                jpeg = _to_jpeg(data, shape)
                 if jpeg:
                     return jpeg
     except Exception:  # noqa: BLE001 - cover art is optional

@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.5.0 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.9.0 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -393,6 +393,7 @@ Example response:
 | `format_id` | yt-dlp format id | Explicit audio stream selection. |
 | `embed_tags` | `true` \| `false` | Audio tags, default `true`. |
 | `embed_cover` | `true` \| `false` | Cover art, default `true`. |
+| `cover_shape` | `auto` \| `landscape` \| `portrait` \| `square` | How the embedded artwork is cropped. Default `auto` follows the source aspect ratio; landscape is 16:9 and portrait is 9:16. |
 | `ai_lyrics` | `true` \| `false` | Use the cached Groq lyrics result when free sources found nothing. |
 | `ai_tags` | `true` \| `false` | Fill empty tag fields from the description with AI. |
 | `token` | up to 64 chars | Enables progress tracking. |
@@ -448,10 +449,13 @@ deleted immediately after the request.
 Instagram photo posts and carousels expose no video or audio formats, so the
 extractor asks yt-dlp to return the media metadata even when there is nothing
 playable. The photo URLs are the post's image candidates. The **Images** tab
-lists each carousel item separately and downloads it at its original
-resolution; video and audio links get one **Cover image** option built from the
-best thumbnail, which is the same artwork used for the audio tags. Images are
-relayed byte-for-byte and are never re-encoded.
+lists each carousel item separately with a small preview thumbnail and a
+Bootstrap carousel, and downloads it at its original resolution; video and
+audio links get one **Cover image** option built from the best thumbnail, which
+is the same artwork used for the audio tags. The row thumbnail uses the lightest
+CDN candidate while the carousel keeps the full-size image, so a 20-megapixel
+original is not decoded just to draw a tile. Images are relayed byte-for-byte
+and are never re-encoded.
 
 YouTube community posts (`youtube.com/post/…`) are not videos, so yt-dlp cannot
 read them as a watch URL. The extractor fetches the post page instead, reads the
@@ -485,6 +489,12 @@ WAV has no lyrics field and keeps only its basic RIFF INFO tags. Lyrics keep
 their line breaks and are bounded to 15,000 characters; other tag values are
 trimmed to 240. The "Original stream" audio option stays byte-for-byte untouched
 and gets no tags.
+
+The **Audio** tab also has a **Cover shape** control. **Auto** follows the
+source aspect ratio (wide artwork stays landscape, tall artwork stays portrait,
+and nearly square artwork keeps the square tile every player understands).
+**Landscape** crops to 16:9 and **Portrait** to 9:16; the web app does this with
+ffmpeg and the Android app with its own decoder before embedding.
 
 The preview page runs the same lookup before a download starts. Each audio card
 shows **Synced lyrics**, **Lyrics** or **No lyrics** when a block or LRCLIB match
@@ -609,8 +619,10 @@ extraction, merging and audio conversion all run on the phone.
 - Audio profiles are tagged like the desktop app: title, channel as
   artist/album artist and the source page as comment. MP3, M4A and FLAC also get
   the video thumbnail as embedded cover art (WAV keeps the tags but has no cover
-  block). Cover embedding is best-effort — if the artwork cannot be decoded the
-  audio is still written with its tags.
+  block). The **Audio** tab offers **Auto**, **Landscape** and **Portrait**
+  cover shapes; Auto follows the thumbnail's aspect ratio, so a wide image is no
+  longer forced into a square. Cover embedding is best-effort — if the artwork
+  cannot be decoded the audio is still written with its tags.
 - High-resolution tracks are fetched over parallel `Range` connections, the same
   trick the desktop app uses, then remuxed on the phone by the bundled ffmpeg.
   Segments are sized from the file size — about four per connection, clamped

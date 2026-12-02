@@ -99,8 +99,20 @@ object ParallelDownload {
         val container = choice.mergeTo ?: "mp4"
         val merged = File(workDir, "$base.$container")
         return try {
-            onProgress(97f, 0L, "Merging video and audio…")
-            FfmpegRunner.merge(context, videoFile, audioFile, merged, container)
+            // Map ffmpeg's own progress into the last stretch so the bar keeps
+            // moving through the remux instead of sitting still at 97–98%.
+            onProgress(97f, 0L, "Finalizing video…")
+            FfmpegRunner.merge(
+                context = context,
+                video = videoFile,
+                audio = audioFile,
+                output = merged,
+                container = container,
+                durationSeconds = choice.durationSeconds,
+            ) { fraction ->
+                onProgress(97f + 2f * fraction, 0L, "Finalizing video…")
+            }
+            onProgress(99f, 0L, "Finalizing video…")
             onProgress(100f, 0L, "Saved ${merged.name}")
             merged
         } finally {

@@ -36,6 +36,8 @@ data class MainUiState(
     val completedKeys: Set<String> = emptySet(),
     /** The format or image currently downloading, for per-row feedback. */
     val activeKey: String? = null,
+    /** Audio cover crop: "auto", "landscape", "portrait" or "square". */
+    val coverShape: String = "auto",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -173,6 +175,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(cookiesLoaded = CookieStore.hasCookies(app)) }
     }
 
+    /** Audio-tab cover crop, chosen before pressing a download button. */
+    fun setCoverShape(shape: String) {
+        if (shape == _state.value.coverShape) return
+        _state.update { it.copy(coverShape = shape) }
+    }
+
     /**
      * Starts one format chosen from a Video or Audio row.
      *
@@ -187,6 +195,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (snapshot.downloading) return
 
         val key = choice.downloadKey()
+        // A green "Downloaded" row is a finished job, not a button to run
+        // again. Tapping it used to start a second copy.
+        if (key in snapshot.completedKeys) return
         val processId = "reelrelay-${System.currentTimeMillis()}"
         currentProcessId = processId
         val settings = SettingsStore.load(app)
@@ -209,11 +220,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (playlist != null) {
                     downloadPlaylist(playlist, choice, processId, settings, key)
                 } else {
-                    downloadSingle(url, info.title, choice, processId, info.audioMeta(), settings, key)
+                    downloadSingle(
+                        url,
+                        info.title,
+                        choice,
+                        processId,
+                        info.audioMeta(snapshot.coverShape),
+                        settings,
+                        key,
+                    )
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
+                // Cancel is reported by cancelDownload(); do not overwrite that
+                // message with a socket/ffmpeg error from the cancelled job.
+                currentCoroutineContext().ensureActive()
                 val message = if (t is YoutubeDL.CanceledException) {
                     "Download cancelled."
                 } else {
@@ -230,7 +252,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } finally {
-                currentProcessId = null
+                // A cancel followed immediately by a new download must not let
+                // the old job clear the new job's process id. Playlist entries
+                // use "$processId-$index".
+                if (currentProcessId == processId ||
+                    currentProcessId?.startsWith("$processId-") == true
+                ) {
+                    currentProcessId = null
+                }
             }
         }
     }
@@ -249,6 +278,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val processId = "reelrelay-image-${System.currentTimeMillis()}"
         val key = image.downloadKey()
+        if (key in snapshot.completedKeys) return
         currentProcessId = processId
         downloadJob = viewModelScope.launch {
             _state.update {
@@ -294,7 +324,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         progress = 99,
-                        indeterminate = false,
+                        // The final copy into MediaStore has no byte-level
+                        // progress; animate the bar instead of freezing at 99%.
+                        indeterminate = true,
                         status = "Saving to Downloads/ReelRelay…",
                     )
                 }
@@ -318,6 +350,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
+                // A cancelled image fetch throws IOException from the closed
+                // socket; keep the "Download cancelled." message.
+                currentCoroutineContext().ensureActive()
                 _state.update {
                     it.copy(
                         downloading = false,
@@ -330,7 +365,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 produced?.parentFile?.deleteRecursively()
-                currentProcessId = null
+                if (currentProcessId == processId) currentProcessId = null
             }
         }
     }
@@ -371,7 +406,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update {
                 it.copy(
                     progress = 99,
-                    indeterminate = false,
+                    // MediaStore's copy is opaque; animate instead of freezing.
+                    indeterminate = true,
                     status = "Saving to Downloads/ReelRelay…",
                 )
             }
@@ -436,6 +472,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     artist = listing.uploader,
                     sourceUrl = entry.url,
                     coverCandidates = entry.coverCandidates,
+                    coverShape = _state.value.coverShape,
                 )
                 val file = withContext(Dispatchers.IO) {
                     repository.download(
@@ -469,7 +506,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         progress = overall,
-                        indeterminate = false,
+                        indeterminate = true,
                         status = "Saving $position/$total to Downloads/ReelRelay…",
                     )
                 }
@@ -510,13 +547,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelDownload() {
-        currentProcessId?.let { YoutubeDL.getInstance().destroyProcessById(it) }
+        // Two engines can be running: the bundled yt-dlp process and the
+        // parallel OkHttp downloader. Killing the process id stops yt-dlp;
+        // cancelling the job makes [SegmentDownloader] cancel its live sockets.
+        currentProcessId?.let { processId ->
+            runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+        }
         downloadJob?.cancel()
+        downloadJob = null
         _state.update {
             it.copy(
                 downloading = false,
+                progress = 0,
                 indeterminate = false,
                 status = "",
+                savedName = null,
                 error = "Download cancelled.",
                 activeKey = null,
             )

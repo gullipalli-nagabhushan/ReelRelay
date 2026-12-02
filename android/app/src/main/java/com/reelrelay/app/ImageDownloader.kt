@@ -1,6 +1,9 @@
 package com.reelrelay.app
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,6 +33,7 @@ object ImageDownloader {
             .build()
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     suspend fun download(
         image: ImageChoice,
         destination: File,
@@ -45,7 +49,13 @@ object ImageDownloader {
 
         destination.parentFile?.mkdirs()
         destination.delete()
-        client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        // Blocking socket reads do not observe coroutine cancellation, so
+        // cancel the OkHttp call as soon as the download job is cancelled.
+        currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) {
+            call.cancel()
+        }
+        call.execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("The image host returned HTTP ${response.code}")
             }

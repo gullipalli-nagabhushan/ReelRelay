@@ -122,6 +122,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Contributor guide, security policy, code of conduct and changelog.
 - GitHub issue forms, pull-request template, Dependabot config and CI workflow.
 - EditorConfig rules for consistent formatting across editors.
+- Image thumbnails and a carousel in the web **Images** tab. Every photo now
+  has a row with a small preview, and multi-photo posts get a Bootstrap
+  carousel above the list. The row thumbnail uses the lightest CDN candidate so
+  a 20-megapixel original is not decoded to draw a 112px tile; the carousel
+  keeps the full-size image.
+- Cover-shape control in the web **Audio** tab and the Android **Audio** tab.
+  Choose **Auto**, **Landscape** (16:9) or **Portrait** (9:16). Auto follows the
+  source aspect ratio, so a wide thumbnail stays landscape instead of being
+  forced into a square. The server crops the artwork with ffmpeg and the Android
+  app crops it with its own decoder before embedding.
 
 ### Changed
 
@@ -142,6 +152,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Android no longer downloads a row that is already marked **Downloaded**. Both
+  the ViewModel and the row buttons consult a completed-format key, so tapping a
+  green row is a no-op instead of starting the same file again.
+- Android **Cancel** now actually stops an in-flight download. Cancellation
+  destroys the child process and cancels the OkHttp calls behind the ranged
+  workers (and the image fetcher), instead of waiting for a blocked socket to
+  finish before the coroutine noticed.
+- Downloads no longer appear frozen at 97–98% while ffmpeg flushes the
+  container. The web UI shows 99% and "finishing…" once the stream stalls near
+  the end; Android maps ffmpeg `-progress` output into the final stretch and
+  shows an indeterminate bar while MediaStore copies the finished file.
 - The web home page now accepts YouTube community-post links. Its client-side
   check only recognised watch, Shorts, live and embed URLs, so a `/post/…` link
   was blocked with "Paste a YouTube … video link" before the form was submitted

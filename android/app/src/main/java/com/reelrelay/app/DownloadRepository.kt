@@ -74,7 +74,7 @@ class DownloadRepository(private val context: Context) {
                 } else {
                     accelerated
                 }
-                progress.report(97f, 0L, "Finishing ${finished.name}…")
+                progress.report(99f, 0L, "Finishing ${finished.name}…")
                 return@withContext finished
             }
             accelerated?.delete()
@@ -256,7 +256,7 @@ class DownloadRepository(private val context: Context) {
         } else {
             produced
         }
-        progress.report(97f, 0L, "Finishing ${finished.name}…")
+        progress.report(99f, 0L, "Finishing ${finished.name}…")
         return finished
     }
 
@@ -276,7 +276,7 @@ class DownloadRepository(private val context: Context) {
     ): File {
         val format = produced.extension.lowercase(Locale.US)
         if (format !in TAGGED_CONTAINERS) return produced
-        progress.report(95f, 0L, "Fetching cover art…")
+        progress.report(98f, 0L, "Fetching cover art…")
 
         val cover = if (format in COVER_CONTAINERS) {
             CoverArt.fetchFor(context, meta, workDir, "tagged")
@@ -285,7 +285,7 @@ class DownloadRepository(private val context: Context) {
         }
         try {
             if (AudioTagger.supports(format)) {
-                progress.report(97f, 0L, "Adding tags and cover art…")
+                progress.report(99f, 0L, "Adding tags and cover art…")
                 val written = AudioTagger.embed(produced, meta, cover)
                 Log.i(
                     TAG,
@@ -297,7 +297,7 @@ class DownloadRepository(private val context: Context) {
 
             // WAV, or a file the writer could not parse: let ffmpeg rebuild the
             // tag block, and keep the downloaded original if even that fails.
-            progress.report(96f, 0L, "Adding tags and cover art…")
+            progress.report(99f, 0L, "Adding tags and cover art…")
             val tagged = File(workDir, "tagged.${produced.extension}")
             return try {
                 var embedded = runCatching {
@@ -410,6 +410,7 @@ internal class ProgressSink(
 object MediaPublisher {
 
     private const val TAG = "ReelRelayPublish"
+    private const val COPY_BUFFER_BYTES = 1024 * 1024
 
     fun publish(context: Context, file: File): Uri? {
         val mime = mimeType(file)
@@ -455,7 +456,9 @@ object MediaPublisher {
             val output = resolver.openOutputStream(uri)
                 ?: throw IllegalStateException("Could not open the Downloads collection.")
             output.use { stream ->
-                file.inputStream().use { input -> input.copyTo(stream) }
+                // A 1 MiB buffer halves the syscalls of the default 8 KiB copy;
+                // this is the only step between 99% and the green Downloaded row.
+                file.inputStream().use { input -> input.copyTo(stream, COPY_BUFFER_BYTES) }
             }
             val done = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)

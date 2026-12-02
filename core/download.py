@@ -95,6 +95,8 @@ class DownloadPlan:
     embed_tags: bool = False
     embed_cover: bool = False
     cover_urls: list[str] = field(default_factory=list)
+    # "square", "landscape" or "portrait"; resolved before the plan is built.
+    cover_shape: str = "square"
     # Timed LRC text for SYLT/FLAC/MP4 synchronized lyrics, when available.
     synced_lyrics: str = ""
     # Tag fields filled from the description by AI, for the confirmation dialog.
@@ -552,11 +554,13 @@ def plan_audio(
     embed_cover: bool,
     use_ai_lyrics: bool = False,
     use_ai_tags: bool = False,
+    cover_shape: str = "auto",
 ) -> DownloadPlan:
     duration = int(info.get("duration") or 0)
     platform = str(info.get("_platform") or "youtube").lower()
     tags = _normalise_tags(info, tags_override)
     base = _base_name(info, tags)
+    resolved_shape = cover.resolve_shape(cover_shape, info)
 
     if profile == "original":
         source = find_audio_format(info, format_id, allow_progressive=False)
@@ -584,6 +588,7 @@ def plan_audio(
             profile="original",
             audio_format=source,
             cover_urls=cover_urls,
+            cover_shape=resolved_shape,
             lyrics=lyrics.describe(
                 lyrics.SOURCE_NOT_EMBEDDED,
                 detail="The original stream is sent untouched, so no tags or lyrics are added.",
@@ -698,6 +703,7 @@ def plan_audio(
         embed_tags=bool(embed_tags and tags_supported),
         embed_cover=bool(embed_cover and cover_supported),
         cover_urls=cover_urls,
+        cover_shape=resolved_shape,
         synced_lyrics=synced_lyrics,
         ai_tags=ai_tag_info,
         lyrics=lyrics_status,
@@ -994,7 +1000,7 @@ def _fetch_plan_cover(plan: DownloadPlan) -> bytes | None:
     # cover.cover_candidates accepts pre-built URLs through the thumbnail list.
     fake_info["thumbnails"] = [{"url": url, "width": 1280, "height": 720} for url in plan.cover_urls]
     try:
-        return cover.fetch_cover(fake_info)
+        return cover.fetch_cover(fake_info, plan.cover_shape)
     except Exception:  # noqa: BLE001 - album art is optional
         logger.exception("Cover art retrieval failed; continuing without it")
         return None
@@ -1012,6 +1018,7 @@ def build_plan(
     tags: dict[str, str] | None = None,
     embed_tags: bool = True,
     embed_cover: bool = True,
+    cover_shape: str = "auto",
     use_ai_lyrics: bool = False,
     use_ai_tags: bool = False,
 ) -> DownloadPlan:
@@ -1042,6 +1049,7 @@ def build_plan(
             embed_cover=embed_cover,
             use_ai_lyrics=use_ai_lyrics,
             use_ai_tags=use_ai_tags,
+            cover_shape=cover_shape,
         )
     else:
         raise UnavailableError("Unknown download type.")

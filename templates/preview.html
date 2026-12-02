@@ -252,6 +252,24 @@
                         </div>
                     </div>
 
+                    <div class="cover-shape-picker" id="coverShapePicker">
+                        <span class="cover-shape-label">
+                            <i class="bi bi-aspect-ratio"></i> Cover shape
+                        </span>
+                        <div class="segmented" role="radiogroup" aria-label="Cover image shape">
+                            <input type="radio" name="coverShape" id="coverShapeAuto" value="auto" checked>
+                            <label for="coverShapeAuto">Auto</label>
+                            <input type="radio" name="coverShape" id="coverShapeLandscape" value="landscape">
+                            <label for="coverShapeLandscape">Landscape</label>
+                            <input type="radio" name="coverShape" id="coverShapePortrait" value="portrait">
+                            <label for="coverShapePortrait">Portrait</label>
+                        </div>
+                        <span class="cover-shape-hint">
+                            Auto matches this link's artwork ({{ media.cover_shape_default or 'square' }}).
+                            Landscape is 16:9, portrait is 9:16.
+                        </span>
+                    </div>
+
                     {% set ai = media.ai_lyrics or {} %}
                     <div class="ai-panel">
                         <div class="ai-toggles">
@@ -338,10 +356,11 @@
                     <p class="tag-hint">
                         <i class="bi bi-info-circle"></i>
                         Tags are written for MP3, FLAC, M4A and WAV; WAV keeps only the basic
-                        fields. Cover art comes from the video thumbnail. Lyrics come from the
-                        description or LRCLIB and include synchronized LRC lines when timings are
-                        available. Tick <strong>AI lyrics</strong> to transcribe the audio with Groq
-                        when the free sources find nothing.
+                        fields. Cover art comes from the video thumbnail; choose whether to crop it
+                        landscape (16:9), portrait (9:16) or let Auto follow the source. Lyrics come
+                        from the description or LRCLIB and include synchronized LRC lines when
+                        timings are available. Tick <strong>AI lyrics</strong> to transcribe the
+                        audio with Groq when the free sources find nothing.
                     </p>
                 </div>
 
@@ -413,14 +432,61 @@
 
             <div class="tab-pane fade{% if active_tab == 'images' %} show active{% endif %}" id="imagesTab" role="tabpanel" aria-labelledby="imagesTabButton">
                 {% if media.image_options %}
-                <div class="option-list">
+                <div id="imageCarousel" class="carousel slide image-carousel"
+                     data-bs-ride="false" data-bs-interval="false">
+                    {% if media.image_options|length > 1 %}
+                    <div class="carousel-indicators">
+                        {% for option in media.image_options %}
+                        <button type="button" data-bs-target="#imageCarousel"
+                                data-bs-slide-to="{{ loop.index0 }}"
+                                {% if loop.first %}class="active" aria-current="true"{% endif %}
+                                aria-label="{{ option.label }}"></button>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                    <div class="carousel-inner">
+                        {% for option in media.image_options %}
+                        <div class="carousel-item{% if loop.first %} active{% endif %}">
+                            <img src="{{ option.preview or option.thumbnail or media.thumbnail }}"
+                                 alt="{{ option.label }} — {{ option.detail }}"
+                                 referrerpolicy="no-referrer"
+                                 loading="{{ 'eager' if loop.first else 'lazy' }}">
+                            <div class="carousel-caption">
+                                <span class="chip chip-strong">{{ option.label }}</span>
+                                <span class="chip">{{ option.detail }}</span>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% if media.image_options|length > 1 %}
+                    <button class="carousel-control-prev" type="button"
+                            data-bs-target="#imageCarousel" data-bs-slide="prev">
+                        <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+                        <span class="visually-hidden">Previous image</span>
+                    </button>
+                    <button class="carousel-control-next" type="button"
+                            data-bs-target="#imageCarousel" data-bs-slide="next">
+                        <span class="carousel-control-next-icon" aria-hidden="true"></span>
+                        <span class="visually-hidden">Next image</span>
+                    </button>
+                    {% endif %}
+                </div>
+
+                <div class="option-list image-list">
                     {% for option in media.image_options %}
-                    <div class="option-row">
-                        <div class="option-quality">
-                            <span class="quality-tier">{{ option.label }}</span>
-                            <span class="quality-res">{{ option.detail }}</span>
+                    <div class="option-row image-row">
+                        <div class="image-thumb-wrap">
+                            <img class="image-thumb"
+                                 src="{{ option.thumbnail or media.thumbnail }}"
+                                 alt="Preview of {{ option.label }}"
+                                 loading="lazy"
+                                 referrerpolicy="no-referrer">
                         </div>
                         <div class="option-body">
+                            <div class="image-row-head">
+                                <span class="quality-tier">{{ option.label }}</span>
+                                <span class="quality-res">{{ option.detail }}</span>
+                            </div>
                             <div class="chip-row">
                                 {% for badge in option.badges %}
                                 <span class="chip{% if loop.first %} chip-strong{% endif %}">{{ badge }}</span>
@@ -985,6 +1051,8 @@
                 const aiTags = document.getElementById('aiTags');
                 params.set('embed_tags', embedTags && !embedTags.checked ? '0' : '1');
                 params.set('embed_cover', embedCover && !embedCover.checked ? '0' : '1');
+                const coverShape = document.querySelector('input[name="coverShape"]:checked');
+                params.set('cover_shape', coverShape ? coverShape.value : 'auto');
                 params.set('ai_lyrics', aiLyrics && aiLyrics.checked ? '1' : '0');
                 params.set('ai_tags', aiTags && aiTags.checked ? '1' : '0');
             }
@@ -1020,12 +1088,21 @@
                 startedAt = Date.now() - (Number(data.elapsed) || 0) * 1000;
             }
 
-            setProgress(percent);
+            // ffmpeg can spend several seconds flushing the container after the
+            // last byte. Once the stream stalls near the end, show 99% and
+            // "finishing…" instead of freezing at 97–98%.
+            const finishing = Boolean(
+                percent != null && percent >= 90 && (data.stalled || percent >= 99.9)
+            );
+            const shownPercent = finishing ? Math.max(percent, 99) : percent;
+            setProgress(shownPercent);
 
             if (percentEl) {
-                percentEl.textContent = percent == null
-                    ? 'Working…'
-                    : (estimated ? '~' : '') + percent.toFixed(percent < 10 ? 1 : 0) + '%';
+                percentEl.textContent = finishing
+                    ? '99%'
+                    : (percent == null
+                        ? 'Working…'
+                        : (estimated ? '~' : '') + percent.toFixed(percent < 10 ? 1 : 0) + '%');
             }
             if (sizeEl) {
                 sizeEl.textContent = total

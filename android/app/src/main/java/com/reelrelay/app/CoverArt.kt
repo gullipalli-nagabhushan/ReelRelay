@@ -23,11 +23,12 @@ import java.util.concurrent.TimeUnit
  * fetched in order. Conversion uses Android's own decoder first (which handles
  * WebP on every supported version) and only falls back to ffmpeg.
  *
- * The result is always a square JPEG. Video thumbnails are 16:9, and music
- * players draw artwork in a square tile: handed a wide image they either crop
- * it or, worse, stretch it (which is what an Android player did to the
- * "Hunter Entry" cover). A centred square crop keeps the poster whole because
- * YouTube pillarboxes vertical artwork.
+ * The result is a JPEG cropped to the shape the Audio tab asks for: square,
+ * 16:9 landscape or 9:16 portrait. `auto` follows the source aspect ratio, so
+ * a wide thumbnail stays landscape instead of being forced into a square.
+ * Music players draw artwork in a tile: handed a mismatched image they either
+ * crop it or, worse, stretch it (which is what an Android player did to the
+ * "Hunter Entry" cover).
  *
  * Cover art stays optional: every failure returns `null` and the audio is still
  * tagged.
@@ -62,16 +63,17 @@ object CoverArt {
         baseName: String,
     ): File? {
         val destination = File(workDir, "$baseName.cover.jpg")
+        val shape = meta?.coverShape ?: "auto"
         localImage(workDir)?.let { local ->
             val converted = runCatching {
-                normalise(context, local.readBytes(), destination)
+                normalise(context, local.readBytes(), destination, shape)
             }.getOrNull()
             if (converted != null) return converted
         }
         val candidates = meta?.coverCandidates.orEmpty()
         if (candidates.isEmpty()) return null
         return runCatching {
-            fetch(context, candidates, meta?.sourceUrl.orEmpty(), destination)
+            fetch(context, candidates, meta?.sourceUrl.orEmpty(), destination, shape)
         }.getOrNull()
     }
 
@@ -80,12 +82,13 @@ object CoverArt {
         candidates: List<String>,
         referer: String,
         destination: File,
+        shape: String = "auto",
     ): File? = withContext(Dispatchers.IO) {
         if (candidates.isEmpty()) return@withContext null
         val reference = refererFor(referer)
         for (url in expand(candidates)) {
             val bytes = download(url, reference) ?: continue
-            val jpeg = normalise(context, bytes, destination)
+            val jpeg = normalise(context, bytes, destination, shape)
             if (jpeg != null) return@withContext jpeg
         }
         null
@@ -102,9 +105,14 @@ object CoverArt {
             }
             ?.maxByOrNull { it.lastModified() }
 
-    private suspend fun normalise(context: Context, bytes: ByteArray, destination: File): File? {
+    private suspend fun normalise(
+        context: Context,
+        bytes: ByteArray,
+        destination: File,
+        shape: String,
+    ): File? {
         if (bytes.size < MIN_BYTES || bytes.size > MAX_BYTES) return null
-        val jpeg = squareJpeg(bytes) ?: ffmpegJpeg(context, bytes)?.let { squareJpeg(it) }
+        val jpeg = shapedJpeg(bytes, shape) ?: ffmpegJpeg(context, bytes)?.let { shapedJpeg(it, shape) }
         if (jpeg == null || jpeg.size < MIN_BYTES) return null
         return runCatching {
             destination.writeBytes(jpeg)
@@ -113,17 +121,23 @@ object CoverArt {
     }
 
     /**
-     * Decodes any image Android understands and returns a square JPEG.
+     * Decodes any image Android understands and returns a JPEG cropped to
+     * [shape]: square, 16:9 landscape or 9:16 portrait.
      *
-     * Images that are already square, small enough and already JPEG are
-     * returned untouched so nothing is recompressed.
+     * `auto` follows the source image: wide artwork stays landscape, tall
+     * artwork stays portrait and nearly square artwork keeps the safe square
+     * tile. Images that already match and are small enough are returned
+     * untouched so nothing is recompressed.
      */
-    private fun squareJpeg(bytes: ByteArray): ByteArray? = runCatching {
+    private fun shapedJpeg(bytes: ByteArray, shape: String): ByteArray? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val shortSide = minOf(bounds.outWidth, bounds.outHeight)
-        if (bounds.outWidth == bounds.outHeight &&
+        val resolved = resolveCoverShape(shape, bounds.outWidth, bounds.outHeight)
+        val crop = centreCrop(bounds.outWidth, bounds.outHeight, resolved)
+        val shortSide = minOf(crop.width, crop.height)
+        if (crop.width == bounds.outWidth &&
+            crop.height == bounds.outHeight &&
             shortSide <= COVER_EDGE &&
             isJpeg(bytes)
         ) {
@@ -138,25 +152,36 @@ object CoverArt {
             BitmapFactory.Options().apply { inSampleSize = sample },
         ) ?: return null
 
-        val (left, top, side) = centreSquare(decoded.width, decoded.height)
-        var square = if (side == decoded.width && side == decoded.height) {
+        // The sampled decode has the same aspect ratio, so re-scale the crop
+        // rectangle proportionally instead of assuming it is unchanged.
+        val scale = decoded.width.toDouble() / bounds.outWidth
+        val left = (crop.left * scale).toInt().coerceIn(0, decoded.width - 1)
+        val top = (crop.top * scale).toInt().coerceIn(0, decoded.height - 1)
+        val width = (crop.width * scale).toInt().coerceIn(1, decoded.width - left)
+        val height = (crop.height * scale).toInt().coerceIn(1, decoded.height - top)
+
+        var shaped = if (width == decoded.width && height == decoded.height) {
             decoded
         } else {
-            Bitmap.createBitmap(decoded, left, top, side, side).also {
+            Bitmap.createBitmap(decoded, left, top, width, height).also {
                 if (it !== decoded) decoded.recycle()
             }
         }
-        if (square.width > COVER_EDGE) {
-            val scaled = square.scale(COVER_EDGE, COVER_EDGE)
-            if (scaled !== square) square.recycle()
-            square = scaled
+        val targetShort = minOf(shaped.width, shaped.height)
+        if (targetShort > COVER_EDGE) {
+            val factor = COVER_EDGE.toDouble() / targetShort
+            val targetWidth = (shaped.width * factor).toInt().coerceAtLeast(1)
+            val targetHeight = (shaped.height * factor).toInt().coerceAtLeast(1)
+            val scaled = shaped.scale(targetWidth, targetHeight)
+            if (scaled !== shaped) shaped.recycle()
+            shaped = scaled
         }
         val out = ByteArrayOutputStream()
         try {
-            if (!square.compress(Bitmap.CompressFormat.JPEG, 90, out)) return null
+            if (!shaped.compress(Bitmap.CompressFormat.JPEG, 90, out)) return null
             out.toByteArray()
         } finally {
-            square.recycle()
+            shaped.recycle()
         }
     }.getOrNull()
 
@@ -241,4 +266,52 @@ object CoverArt {
 internal fun centreSquare(width: Int, height: Int): Triple<Int, Int, Int> {
     val side = minOf(width, height)
     return Triple((width - side) / 2, (height - side) / 2, side)
+}
+
+/** A centred crop rectangle inside a source image. */
+internal data class CropRect(val left: Int, val top: Int, val width: Int, val height: Int)
+
+/** Concrete shape for [width]×[height]; `auto` follows the source aspect. */
+internal fun resolveCoverShape(shape: String, width: Int, height: Int): String {
+    val normalized = shape.lowercase(Locale.US)
+    if (normalized == "landscape" || normalized == "portrait" || normalized == "square") {
+        return normalized
+    }
+    if (width <= 0 || height <= 0) return "square"
+    val ratio = width.toDouble() / height
+    return when {
+        ratio >= 1.2 -> "landscape"
+        ratio <= 1 / 1.2 -> "portrait"
+        else -> "square"
+    }
+}
+
+/**
+ * Largest centred rectangle of the requested shape that fits in the source.
+ *
+ * Landscape is 16:9, portrait is 9:16 and square is 1:1. Nothing is upscaled
+ * or padded: the crop simply keeps the middle of the artwork.
+ */
+internal fun centreCrop(width: Int, height: Int, shape: String): CropRect {
+    val target = when (resolveCoverShape(shape, width, height)) {
+        "landscape" -> 16.0 / 9.0
+        "portrait" -> 9.0 / 16.0
+        else -> 1.0
+    }
+    val source = width.toDouble() / height
+    val cropWidth: Int
+    val cropHeight: Int
+    if (source > target) {
+        cropHeight = height
+        cropWidth = (height * target).toInt().coerceIn(1, width)
+    } else {
+        cropWidth = width
+        cropHeight = (width / target).toInt().coerceIn(1, height)
+    }
+    return CropRect(
+        left = (width - cropWidth) / 2,
+        top = (height - cropHeight) / 2,
+        width = cropWidth,
+        height = cropHeight,
+    )
 }

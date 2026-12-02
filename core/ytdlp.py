@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
 import httpx
 import yt_dlp
 
-from . import ai_lyrics, config, lyrics
+from . import ai_lyrics, config, cover, lyrics
 from .utils import clean_text, compact_number, human_duration, human_size
 
 logger = logging.getLogger(__name__)
@@ -1735,6 +1735,29 @@ def _image_key(url: str) -> str:
     return urlparse(url).path.rsplit("/", 1)[-1].lower()
 
 
+def _image_thumbnail_url(info: dict[str, Any], fallback: str) -> str:
+    """Pick the smallest usable candidate for the row thumbnail.
+
+    The full-size image is what gets downloaded, but drawing a 112px tile from
+    a 20-megapixel original wastes bandwidth and memory. Sized candidates are
+    ranked by area; unsized Instagram candidates are ordered smallest first, so
+    the first entry is the lightest preview.
+    """
+    thumbnails = [thumb for thumb in (info.get("thumbnails") or []) if thumb.get("url")]
+    if not thumbnails:
+        return fallback
+    sized = [
+        (int(thumb.get("width") or 0) * int(thumb.get("height") or 0), index, thumb)
+        for index, thumb in enumerate(thumbnails)
+        if thumb.get("width") and thumb.get("height")
+    ]
+    if sized:
+        smallest = min(sized, key=lambda pair: (pair[0], pair[1]))[2]
+    else:
+        smallest = thumbnails[0]
+    return str(smallest.get("url") or fallback)
+
+
 def build_image_options(info: dict[str, Any]) -> list[dict[str, Any]]:
     """Return downloadable photos, including a cover image for video posts.
 
@@ -1794,6 +1817,9 @@ def build_image_options(info: dict[str, Any]) -> list[dict[str, Any]]:
                 "badges": badges,
                 # Private keys: build_view strips them before JSON/templates.
                 "_url": url,
+                # A small candidate for the row thumbnail and carousel, so a
+                # 20-megapixel original is not decoded to draw a 112px tile.
+                "_thumbnail": _image_thumbnail_url(entry, url),
                 "_headers": entry.get("http_headers") or info.get("http_headers") or {},
             }
         )
@@ -1861,10 +1887,17 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
         ai_status = {"enabled": False, "lyrics_enabled": False, "tags_enabled": False}
 
     # Signed image URLs and request headers stay server-side; the page only
-    # needs the labels and dimensions. A fresh signed URL is resolved again
+    # needs a URL to render the preview. A fresh signed URL is resolved again
     # when the user actually confirms the download.
     public_images = [
-        {key: value for key, value in option.items() if not key.startswith("_")}
+        {
+            **{key: value for key, value in option.items() if not key.startswith("_")},
+            # The browser needs a URL to render the row thumbnail and the
+            # carousel. Signed CDN links expire, but the preview is immediate
+            # and the download re-resolves the option from fresh extraction.
+            "thumbnail": option.get("_thumbnail") or option.get("_url") or "",
+            "preview": option.get("_url") or option.get("_thumbnail") or "",
+        }
         for option in image_options
     ]
     max_quality = (
@@ -1896,6 +1929,9 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
             "tags": tags,
             "lyrics": lyrics_status,
             "ai_lyrics": ai_status,
+            # The Audio tab preselects this shape; the server resolves "auto"
+            # again when the user actually downloads.
+            "cover_shape_default": cover.resolve_shape("auto", info),
         }
     )
     return metadata

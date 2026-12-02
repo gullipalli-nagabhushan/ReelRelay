@@ -21,7 +21,16 @@ object FfmpegRunner {
      * Muxes [video] and [audio] into [output]. [container] decides whether the
      * streaming hint is needed: `+faststart` is only valid for MP4-family files.
      */
-    suspend fun merge(context: Context, video: File, audio: File, output: File, container: String) {
+    suspend fun merge(
+        context: Context,
+        video: File,
+        audio: File,
+        output: File,
+        container: String,
+        /** Source length in seconds; enables live ffmpeg progress when > 0. */
+        durationSeconds: Int = 0,
+        onProgress: ((Float) -> Unit)? = null,
+    ) {
         val args = mutableListOf(
             "-y",
             "-i", video.absolutePath,
@@ -33,8 +42,13 @@ object FfmpegRunner {
         if (container.lowercase() in MP4_CONTAINERS) {
             args += listOf("-movflags", "+faststart")
         }
+        if (onProgress != null && durationSeconds > 0) {
+            // Machine-readable progress on stdout. Without this the bar sat at
+            // one number for the whole remux, which looked like a stall.
+            args += listOf("-progress", "pipe:1", "-nostats")
+        }
         args += output.absolutePath
-        run(context, args)
+        run(context, args, durationSeconds * 1000L, onProgress)
     }
 
     /**
@@ -118,7 +132,12 @@ object FfmpegRunner {
     private fun bitrateArg(bitrate: Int, fallback: Int): List<String> =
         listOf("-b:a", "${if (bitrate > 0) bitrate else fallback}k")
 
-    private suspend fun run(context: Context, args: List<String>) {
+    private suspend fun run(
+        context: Context,
+        args: List<String>,
+        durationMs: Long = 0L,
+        onProgress: ((Float) -> Unit)? = null,
+    ) {
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val binary = File(nativeDir, "libffmpeg.so")
         if (!binary.isFile) {
@@ -155,6 +174,21 @@ object FfmpegRunner {
                 lines.forEach { line ->
                     synchronized(output) {
                         if (output.length < 4000) output.appendLine(line)
+                    }
+                    if (onProgress != null && durationMs > 0L) {
+                        // Both ffmpeg fields are microseconds despite the name.
+                        val micros = when {
+                            line.startsWith("out_time_us=") ->
+                                line.substringAfter('=').toLongOrNull()
+                            line.startsWith("out_time_ms=") ->
+                                line.substringAfter('=').toLongOrNull()
+                            else -> null
+                        }
+                        if (micros != null && micros >= 0L) {
+                            onProgress(
+                                (micros / 1000.0 / durationMs).toFloat().coerceIn(0f, 1f)
+                            )
+                        }
                     }
                 }
             }

@@ -519,6 +519,22 @@ def test_photo_posts_offer_the_full_size_image() -> None:
     assert options[0]["label"] == "Photo"
     assert options[0]["ext"] == "jpg"
     assert options[0]["_url"] == "https://cdn.example/photo1.jpg"
+    # Unsized Instagram candidates are ordered smallest first.
+    assert options[0]["_thumbnail"] == "https://cdn.example/photo1_s150.jpg"
+
+
+def test_sized_thumbnails_pick_the_smallest_preview() -> None:
+    info = _photo_info()
+    info["thumbnails"] = [
+        {"url": "https://cdn.example/photo1_640.jpg", "width": 640, "height": 640},
+        {"url": "https://cdn.example/photo1_150.jpg", "width": 150, "height": 150},
+        {"url": "https://cdn.example/photo1.jpg", "width": 4000, "height": 4000},
+    ]
+
+    options = build_image_options(info)
+
+    assert options[0]["_url"] == "https://cdn.example/photo1.jpg"
+    assert options[0]["_thumbnail"] == "https://cdn.example/photo1_150.jpg"
 
 
 def test_unsized_instagram_candidates_prefer_the_original_upload() -> None:
@@ -532,6 +548,7 @@ def test_unsized_instagram_candidates_prefer_the_original_upload() -> None:
 
     assert options[0]["_url"] == "https://cdn.example/photo1_full.webp"
     assert options[0]["ext"] == "webp"
+    assert options[0]["_thumbnail"] == "https://cdn.example/photo1_s150.jpg"
 
 
 def test_carousel_posts_list_every_photo() -> None:
@@ -543,6 +560,10 @@ def test_carousel_posts_list_every_photo() -> None:
     assert [option["_url"] for option in options] == [
         "https://cdn.example/photo1.jpg",
         "https://cdn.example/photo2.jpg",
+    ]
+    assert [option["_thumbnail"] for option in options] == [
+        "https://cdn.example/photo1_s150.jpg",
+        "https://cdn.example/photo2_s150.jpg",
     ]
 
 
@@ -564,6 +585,63 @@ def test_image_post_view_has_photos_and_no_player(sample_info: dict, ffmpeg_enab
     assert view["preview_available"] is False
     assert len(view["image_options"]) == 1
     assert "_url" not in view["image_options"][0]
+    # The web Images tab renders this URL in the row thumbnail and carousel.
+    assert view["image_options"][0]["thumbnail"] == "https://cdn.example/photo1_s150.jpg"
+    assert view["image_options"][0]["preview"] == "https://cdn.example/photo1.jpg"
+    assert view["cover_shape_default"] == "square"
+
+
+def test_cover_shape_auto_follows_the_source_aspect(
+    sample_info: dict, progressive_info: dict
+) -> None:
+    from core import cover
+
+    assert cover.resolve_shape("auto", sample_info) == "landscape"
+    assert cover.resolve_shape("auto", progressive_info) == "portrait"
+    assert cover.resolve_shape("landscape", progressive_info) == "landscape"
+    assert cover.resolve_shape("square", sample_info) == "square"
+
+
+def test_cover_shape_crops_with_the_expected_ffmpeg_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import config, cover
+
+    seen: dict[str, list[str]] = {}
+
+    class _Result:
+        returncode = 0
+        stdout = b"\xff\xd8jpeg"
+        stderr = b""
+
+    def fake_run(command: list[str], **_kwargs: object) -> _Result:
+        seen["command"] = command
+        return _Result()
+
+    monkeypatch.setattr(config, "FFMPEG", "ffmpeg")
+    monkeypatch.setattr(cover.subprocess, "run", fake_run)
+
+    cover._to_jpeg(b"\xff\xd8source", "landscape")
+    command = seen["command"]
+    assert command[command.index("-vf") + 1] == "crop=min(iw\\,ih*16/9):min(ih\\,iw*9/16)"
+
+    cover._to_jpeg(b"\xff\xd8source", "portrait")
+    command = seen["command"]
+    assert command[command.index("-vf") + 1] == "crop=min(iw\\,ih*9/16):min(ih\\,iw*16/9)"
+
+
+def test_plan_audio_records_the_requested_cover_shape(
+    sample_info: dict, ffmpeg_enabled: None
+) -> None:
+    chosen = build_plan(
+        sample_info, kind="audio", profile="mp3_320", cover_shape="portrait"
+    )
+    automatic = build_plan(
+        sample_info, kind="audio", profile="mp3_320", cover_shape="auto"
+    )
+
+    assert chosen.cover_shape == "portrait"
+    assert automatic.cover_shape == "landscape"
 
 
 def test_plan_image_relays_the_original_file() -> None:

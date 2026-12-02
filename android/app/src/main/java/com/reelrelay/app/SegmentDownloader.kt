@@ -2,6 +2,7 @@ package com.reelrelay.app
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -43,6 +44,7 @@ class SegmentDownloader(
     private val maxSegmentBytes: Long = MAX_SEGMENT_BYTES,
 ) {
 
+    @OptIn(InternalCoroutinesApi::class)
     suspend fun download(
         url: String,
         headers: Map<String, String>,
@@ -67,8 +69,11 @@ class SegmentDownloader(
         val lastReport = AtomicLong(System.currentTimeMillis())
         val calls: MutableSet<Call> = Collections.synchronizedSet(mutableSetOf<Call>())
 
-        // Cancel in-flight sockets as soon as the caller cancels the job.
-        currentCoroutineContext()[Job]?.invokeOnCompletion {
+        // Cancel in-flight sockets the moment the caller cancels. A plain
+        // invokeOnCompletion handler only runs once the job completes, which
+        // never happens while a worker is blocked reading a socket. The
+        // `onCancelling` variant fires immediately on cancellation.
+        currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) {
             synchronized(calls) { calls.forEach { it.cancel() } }
         }
 

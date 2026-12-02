@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var lastEngineText = ""
     private var selectedTab = TAB_VIDEO
     private var suppressTabCallback = false
+    private var suppressCoverShape = false
     private var lastTabCounts = intArrayOf(-1, -1, -1)
 
     private val storagePermission =
@@ -109,6 +110,17 @@ class MainActivity : AppCompatActivity() {
                 false
             }
         }
+        binding.coverShapeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (suppressCoverShape || !isChecked) return@addOnButtonCheckedListener
+            viewModel.setCoverShape(
+                when (checkedId) {
+                    R.id.coverShapeLandscape -> "landscape"
+                    R.id.coverShapePortrait -> "portrait"
+                    else -> "auto"
+                }
+            )
+        }
+
         binding.downloadTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) {
                 if (suppressTabCallback) return
@@ -260,6 +272,7 @@ class MainActivity : AppCompatActivity() {
         renderVideoChoices(videoChoices, state)
         renderAudioChoices(audioChoices, state)
         renderImages(images, state)
+        syncCoverShape(state.coverShape)
         updateTabs(videoChoices.size, audioChoices.size, images.size)
         updateActionBar(state)
 
@@ -370,7 +383,8 @@ class MainActivity : AppCompatActivity() {
                     else -> R.string.download
                 }
             )
-            button.isEnabled = !state.downloading
+            // A completed row stays green and inert; it must not download again.
+            button.isEnabled = !state.downloading && !downloaded
             button.setTextColor(
                 ContextCompat.getColor(
                     this,
@@ -435,7 +449,8 @@ class MainActivity : AppCompatActivity() {
                     else -> R.string.download
                 }
             )
-            button.isEnabled = !state.downloading
+            // Keep a finished photo inert as well; only an unfinished row runs.
+            button.isEnabled = !state.downloading && !downloaded
             button.setTextColor(
                 ContextCompat.getColor(
                     this,
@@ -445,6 +460,19 @@ class MainActivity : AppCompatActivity() {
             row.findViewById<TextView>(R.id.imageStatus).isVisible = downloaded
             row.alpha = if (state.downloading && !active) 0.55f else 1f
         }
+    }
+
+    /** Keeps the segmented control in step with the ViewModel's saved choice. */
+    private fun syncCoverShape(shape: String) {
+        val target = when (shape) {
+            "landscape" -> R.id.coverShapeLandscape
+            "portrait" -> R.id.coverShapePortrait
+            else -> R.id.coverShapeAuto
+        }
+        if (binding.coverShapeGroup.checkedButtonId == target) return
+        suppressCoverShape = true
+        binding.coverShapeGroup.check(target)
+        suppressCoverShape = false
     }
 
     private fun updateActionBar(state: MainUiState) {

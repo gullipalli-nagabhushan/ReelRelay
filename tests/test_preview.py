@@ -42,6 +42,31 @@ def test_preview_page_renders_inline_player(client: TestClient) -> None:
     assert "Play before you download" in body
 
 
+def test_preview_audio_tab_has_the_cover_shape_control(client: TestClient) -> None:
+    body = client.post("/preview", data={"media_url": URL}).text
+
+    for marker in (
+        'id="coverShapeAuto"',
+        'id="coverShapeLandscape"',
+        'id="coverShapePortrait"',
+        'name="coverShape"',
+        "Cover shape",
+        "16:9",
+        "9:16",
+    ):
+        assert marker in body
+
+
+def test_preview_images_tab_has_thumbnails_and_a_carousel(client: TestClient) -> None:
+    body = client.post("/preview", data={"media_url": URL}).text
+
+    assert 'id="imageCarousel"' in body
+    assert "image-thumb-wrap" in body
+    assert 'class="image-thumb"' in body
+    # The row thumbnail and carousel must get a URL, not an empty src.
+    assert "https://i.ytimg.com/" in body
+
+
 def test_preview_tag_editor_lists_the_extra_fields(
     client: TestClient, sample_info: dict
 ) -> None:
