@@ -104,6 +104,13 @@ class FormatsTest {
     }
 
     @Test
+    fun `download keys are unique so each row keeps its own badge`() {
+        val keys = summary().choices.map { it.downloadKey() }
+
+        assertEquals(keys.size, keys.toSet().size)
+    }
+
+    @Test
     fun `up to three codec families are offered per height`() {
         val json = """
             {

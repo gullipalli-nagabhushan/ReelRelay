@@ -9,11 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.ArrayAdapter
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -36,6 +35,7 @@ import coil.load
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.tabs.TabLayout
 import com.reelrelay.app.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
 
@@ -45,32 +45,35 @@ class MainActivity : AppCompatActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     private var player: ExoPlayer? = null
-    private var pendingDownload = false
+    private var pendingChoice: FormatChoice? = null
+    private var pendingImage: ImageChoice? = null
     private var lastPreview: PreviewSource? = null
-    private var lastChoices: List<FormatChoice> = emptyList()
+    private var lastInfo: MediaSummary? = null
+    private var lastVideoChoices: List<FormatChoice> = emptyList()
+    private var lastAudioChoices: List<FormatChoice> = emptyList()
+    private var lastImages: List<ImageChoice> = emptyList()
     private var lastError: String? = null
     private var lastDownloading = false
-    private var lastInfo: MediaSummary? = null
-    private var lastImages: List<ImageChoice> = emptyList()
     private var lastProgress = -1
     private var lastPercentText = ""
     private var lastStatusText = ""
     private var lastEngineText = ""
+    private var selectedTab = TAB_VIDEO
+    private var suppressTabCallback = false
+    private var lastTabCounts = intArrayOf(-1, -1, -1)
 
     private val storagePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            val wantedDownload = pendingDownload
-            pendingDownload = false
-            if (granted && wantedDownload) {
-                viewModel.startDownload()
-            } else if (!granted) {
+            val choice = pendingChoice
+            val image = pendingImage
+            pendingChoice = null
+            pendingImage = null
+            if (granted) {
+                choice?.let { viewModel.startDownload(it) }
+                image?.let { viewModel.downloadImage(it) }
+            } else {
                 Snackbar.make(binding.root, R.string.storage_permission, Snackbar.LENGTH_LONG).show()
             }
-        }
-
-    private val openCookies =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) viewModel.importCookies(uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,15 +97,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.previewButton.setOnClickListener { submit() }
         binding.pasteButton.setOnClickListener { pasteLink() }
-        binding.downloadButton.setOnClickListener { onDownloadClicked() }
         binding.cancelButton.setOnClickListener { viewModel.cancelDownload() }
         binding.settingsButton.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-        binding.cookiesButton.setOnClickListener {
-            openCookies.launch(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"))
-        }
-        binding.cookiesClearButton.setOnClickListener { viewModel.clearCookies() }
         binding.urlInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
                 submit()
@@ -111,9 +109,17 @@ class MainActivity : AppCompatActivity() {
                 false
             }
         }
-        binding.formatInput.setOnItemClickListener { _, _, position, _ ->
-            viewModel.select(position)
-        }
+        binding.downloadTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                if (suppressTabCallback) return
+                selectedTab = tab.position
+                applySectionVisibility()
+            }
+
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -150,17 +156,30 @@ class MainActivity : AppCompatActivity() {
         binding.urlInput.setSelection(text.length)
     }
 
-    private fun onDownloadClicked() {
-        val needsLegacyPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+    private fun needsLegacyPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE,
             ) != PackageManager.PERMISSION_GRANTED
-        if (needsLegacyPermission) {
-            pendingDownload = true
+
+    private fun requestDownload(choice: FormatChoice) {
+        if (needsLegacyPermission()) {
+            pendingChoice = choice
+            pendingImage = null
             storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
-            viewModel.startDownload()
+            viewModel.startDownload(choice)
+        }
+    }
+
+    private fun requestImageDownload(image: ImageChoice) {
+        if (needsLegacyPermission()) {
+            pendingImage = image
+            pendingChoice = null
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            viewModel.downloadImage(image)
         }
     }
 
@@ -194,16 +213,12 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        binding.cookiesStatus.text = getString(
-            if (state.cookiesLoaded) R.string.cookies_loaded else R.string.cookies_missing,
-        )
-        binding.cookiesClearButton.isVisible = state.cookiesLoaded
-        binding.cookiesButton.isEnabled = !state.downloading
-
         val info = state.info
         binding.mediaCard.isVisible = info != null
+        binding.homeHint.isVisible = info == null && !state.loadingInfo
         if (info != null && info !== lastInfo) {
             lastInfo = info
+            selectedTab = TAB_VIDEO
             binding.titleText.text = info.title
             binding.uploaderText.text = info.uploader
             binding.uploaderText.isVisible = info.uploader.isNotBlank()
@@ -234,36 +249,19 @@ class MainActivity : AppCompatActivity() {
             binding.previewUnavailable.isVisible = false
         }
 
-        renderImages(info?.images.orEmpty(), state.downloading)
+        val images = info?.images.orEmpty()
+        val videoChoices = state.choices.filter { it.height > 0 }
+        val audioChoices = state.choices.filter { it.height == 0 }
+        val hasContent = videoChoices.isNotEmpty() || audioChoices.isNotEmpty() || images.isNotEmpty()
 
-        updateChoices(state.choices, state.selectedIndex)
-        binding.formatCard.isVisible = state.choices.isNotEmpty()
-        binding.actionBar.isVisible = state.choices.isNotEmpty() || state.downloading
-        binding.downloadButton.isVisible = state.choices.isNotEmpty() && !state.downloading
-        binding.downloadButton.isEnabled = state.choices.isNotEmpty() && !state.downloading
-        binding.downloadButton.text = state.playlist?.let { listing ->
-            getString(R.string.playlist_download, listing.entries.size)
-        } ?: getString(R.string.download)
-        val showProgress = state.downloading || state.progress >= 100
-        binding.downloadProgress.isVisible = showProgress
-        binding.downloadProgress.isIndeterminate = state.indeterminate
-        if (state.progress != lastProgress) {
-            lastProgress = state.progress
-            binding.downloadProgress.setProgressCompat(state.progress, true)
-        }
-        binding.progressPercent.isVisible = showProgress
-        val percentText = "${state.progress}%"
-        if (percentText != lastPercentText) {
-            lastPercentText = percentText
-            binding.progressPercent.text = percentText
-        }
-        if (state.status != lastStatusText) {
-            lastStatusText = state.status
-            binding.statusText.text = state.status
-            binding.statusText.isVisible = state.status.isNotBlank()
-        }
-        binding.cancelButton.isVisible = state.downloading
-        binding.urlLayout.isEnabled = !state.downloading
+        binding.downloadCard.isVisible = info != null && hasContent
+        binding.actionBar.isVisible = info != null && hasContent
+
+        renderVideoChoices(videoChoices, state)
+        renderAudioChoices(audioChoices, state)
+        renderImages(images, state)
+        updateTabs(videoChoices.size, audioChoices.size, images.size)
+        updateActionBar(state)
 
         if (state.downloading != lastDownloading) {
             lastDownloading = state.downloading
@@ -284,66 +282,210 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Brings the quality list into view when a download starts. */
-    private fun scrollToProgress() {
-        binding.scroll.smoothScrollTo(0, binding.formatCard.top)
+    private fun updateTabs(videoCount: Int, audioCount: Int, imageCount: Int) {
+        val counts = intArrayOf(videoCount, audioCount, imageCount)
+        val labels = arrayOf(
+            getString(R.string.tab_video),
+            getString(R.string.tab_audio),
+            getString(R.string.tab_images),
+        )
+        if (!counts.contentEquals(lastTabCounts)) {
+            lastTabCounts = counts.copyOf()
+            for (index in counts.indices) {
+                val tab = binding.downloadTabs.getTabAt(index) ?: continue
+                tab.text = getString(R.string.tab_with_count, labels[index], counts[index])
+                tab.view.isEnabled = counts[index] > 0
+                tab.view.isClickable = counts[index] > 0
+                tab.view.alpha = if (counts[index] > 0) 1f else 0.4f
+            }
+        }
+
+        if (counts[selectedTab] == 0) {
+            val firstAvailable = counts.indexOfFirst { it > 0 }
+            if (firstAvailable >= 0) selectedTab = firstAvailable
+        }
+        if (binding.downloadTabs.selectedTabPosition != selectedTab) {
+            suppressTabCallback = true
+            binding.downloadTabs.getTabAt(selectedTab)?.select()
+            suppressTabCallback = false
+        }
+        applySectionVisibility()
+    }
+
+    private fun applySectionVisibility() {
+        binding.videoSection.isVisible = selectedTab == TAB_VIDEO
+        binding.audioSection.isVisible = selectedTab == TAB_AUDIO
+        binding.imagesSection.isVisible = selectedTab == TAB_IMAGES
+    }
+
+    private fun renderVideoChoices(choices: List<FormatChoice>, state: MainUiState) {
+        if (choices != lastVideoChoices) {
+            lastVideoChoices = choices
+            rebuildFormatRows(binding.videoList, choices)
+        }
+        updateFormatRows(binding.videoList, choices, state)
+        binding.videoEmpty.isVisible = choices.isEmpty()
+    }
+
+    private fun renderAudioChoices(choices: List<FormatChoice>, state: MainUiState) {
+        if (choices != lastAudioChoices) {
+            lastAudioChoices = choices
+            rebuildFormatRows(binding.audioList, choices)
+        }
+        updateFormatRows(binding.audioList, choices, state)
+        binding.audioEmpty.isVisible = choices.isEmpty()
+    }
+
+    private fun rebuildFormatRows(container: LinearLayout, choices: List<FormatChoice>) {
+        container.removeAllViews()
+        for (choice in choices) {
+            val row = layoutInflater.inflate(R.layout.item_option, container, false)
+            row.findViewById<TextView>(R.id.optionTitle).text = choice.displayTitle()
+            val detail = row.findViewById<TextView>(R.id.optionDetail)
+            detail.text = choice.detail
+            detail.isVisible = choice.detail.isNotBlank()
+            row.findViewById<MaterialButton>(R.id.optionDownload).setOnClickListener {
+                requestDownload(choice)
+            }
+            container.addView(row)
+        }
+    }
+
+    private fun updateFormatRows(
+        container: LinearLayout,
+        choices: List<FormatChoice>,
+        state: MainUiState,
+    ) {
+        for (index in 0 until container.childCount) {
+            val choice = choices.getOrNull(index) ?: continue
+            val row = container.getChildAt(index)
+            val key = choice.downloadKey()
+            val downloaded = key in state.completedKeys
+            val active = state.downloading && state.activeKey == key
+            val button = row.findViewById<MaterialButton>(R.id.optionDownload)
+            button.text = getString(
+                when {
+                    active -> R.string.downloading_status
+                    downloaded -> R.string.downloaded_status
+                    else -> R.string.download
+                }
+            )
+            button.isEnabled = !state.downloading
+            button.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (downloaded) R.color.rr_green else R.color.rr_text_soft,
+                )
+            )
+            row.findViewById<TextView>(R.id.optionStatus).isVisible = downloaded
+            row.alpha = if (state.downloading && !active) 0.55f else 1f
+        }
     }
 
     /**
-     * Renders the Images card: carousel slides or the video's cover image.
+     * Renders the Images tab: carousel slides or the video's cover image.
      *
-     * Rows are rebuilt only when the count changes, so Coil keeps its cache
+     * Rows are rebuilt only when the photos change, so Coil keeps its cache
      * while the download state toggles the buttons.
      */
-    private fun renderImages(images: List<ImageChoice>, downloading: Boolean) {
-        binding.imagesCard.isVisible = images.isNotEmpty()
-        if (images.isEmpty()) {
-            binding.imagesList.removeAllViews()
-            lastImages = emptyList()
-            return
+    private fun renderImages(images: List<ImageChoice>, state: MainUiState) {
+        binding.imagesSummary.isVisible = images.isNotEmpty()
+        binding.imagesEmpty.isVisible = images.isEmpty()
+        binding.imagesSummary.text = if (images.isEmpty()) {
+            ""
+        } else {
+            getString(
+                if (images.size == 1) R.string.images_summary else R.string.images_summary_plural,
+                images.size,
+            )
         }
-        binding.imagesSummary.text = getString(
-            if (images.size == 1) R.string.images_summary else R.string.images_summary_plural,
-            images.size,
-        )
-        // Rebuild only when the actual photos change. The download state also
-        // re-renders, and a plain child-count check kept the old URLs when two
-        // links happened to expose the same number of images.
+
         if (images != lastImages) {
             lastImages = images
             binding.imagesList.removeAllViews()
             for (image in images) {
                 val row = layoutInflater.inflate(R.layout.item_image, binding.imagesList, false)
                 row.findViewById<TextView>(R.id.imageTitle).text = image.label
-                row.findViewById<TextView>(R.id.imageDetail).text = listOf(image.quality, image.detail)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
+                row.findViewById<TextView>(R.id.imageDetail).text =
+                    listOf(image.quality, image.detail)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
                 row.findViewById<ShapeableImageView>(R.id.imageThumb).load(image.url) {
                     crossfade(180)
                     image.headers.forEach { (key, value) -> addHeader(key, value) }
                 }
                 row.findViewById<MaterialButton>(R.id.imageDownload).setOnClickListener {
-                    viewModel.downloadImage(image)
+                    requestImageDownload(image)
                 }
                 binding.imagesList.addView(row)
             }
         }
+
         for (index in 0 until binding.imagesList.childCount) {
+            val image = images.getOrNull(index) ?: continue
             val row = binding.imagesList.getChildAt(index)
-            row.findViewById<MaterialButton>(R.id.imageDownload).isEnabled = !downloading
-            row.alpha = if (downloading) 0.7f else 1f
+            val key = image.downloadKey()
+            val downloaded = key in state.completedKeys
+            val active = state.downloading && state.activeKey == key
+            val button = row.findViewById<MaterialButton>(R.id.imageDownload)
+            button.text = getString(
+                when {
+                    active -> R.string.downloading_status
+                    downloaded -> R.string.downloaded_status
+                    else -> R.string.download
+                }
+            )
+            button.isEnabled = !state.downloading
+            button.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (downloaded) R.color.rr_green else R.color.rr_text_soft,
+                )
+            )
+            row.findViewById<TextView>(R.id.imageStatus).isVisible = downloaded
+            row.alpha = if (state.downloading && !active) 0.55f else 1f
         }
     }
 
-    private fun updateChoices(choices: List<FormatChoice>, selected: Int) {
-        if (choices !== lastChoices) {
-            lastChoices = choices
-            binding.formatInput.setAdapter(FormatAdapter(this, choices))
+    private fun updateActionBar(state: MainUiState) {
+        val showProgress = state.downloading || state.progress >= 100
+        binding.downloadProgress.isVisible = showProgress
+        binding.downloadProgress.isIndeterminate = state.indeterminate
+        if (state.progress != lastProgress) {
+            lastProgress = state.progress
+            binding.downloadProgress.setProgressCompat(state.progress, true)
         }
-        val choice = choices.getOrNull(selected) ?: return
-        if (binding.formatInput.text?.toString() != choice.displayTitle()) {
-            binding.formatInput.setText(choice.displayTitle(), false)
+        binding.progressPercent.isVisible = showProgress
+        val percentText = "${state.progress}%"
+        if (percentText != lastPercentText) {
+            lastPercentText = percentText
+            binding.progressPercent.text = percentText
         }
+
+        val status = state.status.ifBlank {
+            if (state.downloading) getString(R.string.downloading) else getString(R.string.downloads_hint)
+        }
+        if (status != lastStatusText) {
+            lastStatusText = status
+            binding.statusText.text = status
+        }
+        val completed = !state.downloading && state.completedKeys.isNotEmpty() && state.error == null
+        binding.statusText.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (completed) R.color.rr_green else R.color.rr_text_soft,
+            )
+        )
+        binding.progressPercent.setTextColor(
+            ContextCompat.getColor(this, if (completed) R.color.rr_green else R.color.rr_white)
+        )
+        binding.cancelButton.isVisible = state.downloading
+        binding.urlLayout.isEnabled = !state.downloading
+    }
+
+    /** Brings the format list into view when a download starts. */
+    private fun scrollToProgress() {
+        binding.scroll.smoothScrollTo(0, binding.downloadCard.top)
     }
 
     private fun playlistPreview(listing: PlaylistListing): String {
@@ -431,26 +573,10 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** Two-line dropdown: bold "1080p · H.264 · MP4", muted details below. */
-    private class FormatAdapter(context: android.content.Context, items: List<FormatChoice>) :
-        ArrayAdapter<FormatChoice>(context, R.layout.item_format, items) {
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-            row(position, convertView, parent)
-
-        override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
-            row(position, convertView, parent)
-
-        private fun row(position: Int, convertView: View?, parent: ViewGroup): View {
-            val view = convertView ?: LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_format, parent, false)
-            val choice = getItem(position) ?: return view
-            view.findViewById<TextView>(R.id.formatTitle).text = choice.displayTitle()
-            val detail = view.findViewById<TextView>(R.id.formatDetail)
-            detail.text = choice.detail
-            detail.isVisible = choice.detail.isNotBlank()
-            return view
-        }
+    private companion object {
+        const val TAB_VIDEO = 0
+        const val TAB_AUDIO = 1
+        const val TAB_IMAGES = 2
     }
 }
 

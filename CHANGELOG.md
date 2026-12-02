@@ -120,6 +120,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Android download screen now mirrors the web page with **Video**, **Audio** and
+  **Images** tabs, a download button on every row, option counts, disabled empty
+  tabs and a green **Downloaded** badge on completed rows. The home screen no
+  longer shows cookie import; that lives in Settings. Once an Instagram or
+  Facebook session is saved, the login buttons are replaced by a green
+  **Cookies added** summary so there is nothing to sign into again.
 - Minimum supported Python is now 3.11, which current yt-dlp releases require.
   The Windows launcher rebuilds a `.venv` that was created with Python 3.10.
 - CI matrix now covers Python 3.11 through 3.15.

@@ -35,6 +35,9 @@ data class FormatChoice(
 ) {
     fun selectionLabel(): String = if (recommended) "★ $label" else label
 
+    /** Stable identity for the "Downloaded" badge on a row. */
+    fun downloadKey(): String = "$label|$formatSelector|${extractAudioFormat.orEmpty()}|$height"
+
     /**
      * `AutoCompleteTextView` writes `toString()` back into the field after a
      * tap, so it must be the readable title rather than the data-class dump.
@@ -90,6 +93,9 @@ data class ImageChoice(
     val sizeLabel: String = "Original size",
     val cover: Boolean = false,
 ) {
+    /** Stable identity for the "Downloaded" badge on an image row. */
+    fun downloadKey(): String = "image|$index|$url"
+
     override fun toString(): String = label
 }
 

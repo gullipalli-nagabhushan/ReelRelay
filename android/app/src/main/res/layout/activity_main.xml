@@ -19,7 +19,7 @@
             android:paddingStart="18dp"
             android:paddingTop="18dp"
             android:paddingEnd="18dp"
-            android:paddingBottom="230dp">
+            android:paddingBottom="190dp">
 
             <!-- Hero -->
 
@@ -37,36 +37,37 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/app_name"
-                        android:textColor="@color/rr_white"
-                        android:textSize="30sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/versionText"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_chip"
-                        android:paddingStart="10dp"
-                        android:paddingTop="4dp"
-                        android:paddingEnd="10dp"
-                        android:paddingBottom="4dp"
-                        android:textColor="@color/rr_white"
-                        android:textSize="11sp" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/app_name"
+                            android:textColor="@color/rr_white"
+                            android:textSize="30sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/versionText"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:textColor="#DDE4F6"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/settingsButton"
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="40dp"
-                        android:layout_marginStart="2dp"
                         android:minWidth="0dp"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:text="@string/settings"
                         android:textColor="@color/rr_white"
                         android:textSize="12sp"
@@ -76,11 +77,19 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:lineSpacingExtra="2dp"
                     android:text="@string/tagline"
                     android:textColor="#E6EAF6"
                     android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/hero_features"
+                    android:textColor="#C9D2EA"
+                    android:textSize="11sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -129,11 +138,22 @@
                     android:orientation="vertical"
                     android:padding="14dp">
 
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:letterSpacing="0.08"
+                        android:text="@string/link_title"
+                        android:textAllCaps="true"
+                        android:textColor="@color/rr_muted"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
                     <com.google.android.material.textfield.TextInputLayout
                         android:id="@+id/urlLayout"
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
                         android:hint="@string/url_hint"
                         app:boxBackgroundColor="@color/rr_surface_soft"
                         app:boxCornerRadiusBottomEnd="14dp"
@@ -184,69 +204,15 @@
                         android:layout_marginTop="10dp"
                         android:indeterminate="true"
                         android:visibility="gone" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
 
-            <!-- Cookies -->
-
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                app:cardBackgroundColor="@color/rr_surface"
-                app:cardCornerRadius="18dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/rr_surface_soft"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingStart="16dp"
-                    android:paddingTop="12dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="12dp">
-
-                    <LinearLayout
-                        android:layout_width="0dp"
+                    <TextView
+                        android:id="@+id/linkHint"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/cookies_title"
-                            android:textColor="@color/rr_text_soft"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/cookiesStatus"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/cookies_missing"
-                            android:textColor="@color/rr_muted"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/cookiesButton"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/cookies_import" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/cookiesClearButton"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/cookies_clear"
-                        android:visibility="gone" />
+                        android:layout_marginTop="9dp"
+                        android:text="@string/link_hint"
+                        android:textColor="@color/rr_muted"
+                        android:textSize="11sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -373,10 +339,10 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Images -->
+            <!-- Downloads: Video / Audio / Images -->
 
             <com.google.android.material.card.MaterialCardView
-                android:id="@+id/imagesCard"
+                android:id="@+id/downloadCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
@@ -392,92 +358,189 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingStart="16dp"
-                    android:paddingTop="14dp"
+                    android:paddingTop="16dp"
                     android:paddingEnd="16dp"
-                    android:paddingBottom="10dp">
+                    android:paddingBottom="12dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:letterSpacing="0.08"
-                        android:text="@string/images_title"
+                        android:text="@string/downloads_title"
                         android:textAllCaps="true"
                         android:textColor="@color/rr_muted"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/imagesSummary"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:textColor="@color/rr_text_soft"
+                        android:text="@string/downloads_heading"
+                        android:textColor="@color/rr_text"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="@string/downloads_subtitle"
+                        android:textColor="@color/rr_muted"
                         android:textSize="12sp" />
 
+                    <com.google.android.material.tabs.TabLayout
+                        android:id="@+id/downloadTabs"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        app:tabGravity="fill"
+                        app:tabIconTint="@color/tab_icon_tint"
+                        app:tabIndicatorColor="@color/rr_rose"
+                        app:tabIndicatorFullWidth="false"
+                        app:tabIndicatorHeight="3dp"
+                        app:tabMode="fixed"
+                        app:tabRippleColor="@android:color/transparent"
+                        app:tabSelectedTextColor="@color/rr_text"
+                        app:tabTextAppearance="@style/TextAppearance.ReelRelay.Tab"
+                        app:tabTextColor="@color/rr_muted">
+
+                        <com.google.android.material.tabs.TabItem
+                            android:icon="@drawable/ic_tab_video"
+                            android:text="@string/tab_video" />
+
+                        <com.google.android.material.tabs.TabItem
+                            android:icon="@drawable/ic_tab_audio"
+                            android:text="@string/tab_audio" />
+
+                        <com.google.android.material.tabs.TabItem
+                            android:icon="@drawable/ic_tab_images"
+                            android:text="@string/tab_images" />
+                    </com.google.android.material.tabs.TabLayout>
+
+                    <!-- Video -->
+
                     <LinearLayout
-                        android:id="@+id/imagesList"
+                        android:id="@+id/videoSection"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:orientation="vertical" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
+                        android:orientation="vertical">
 
-            <!-- Quality -->
-
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/formatCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:visibility="gone"
-                app:cardBackgroundColor="@color/rr_surface"
-                app:cardCornerRadius="22dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/rr_surface_soft"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:letterSpacing="0.08"
-                        android:text="@string/quality_title"
-                        android:textAllCaps="true"
-                        android:textColor="@color/rr_muted"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:id="@+id/formatLayout"
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:hint="@string/format_hint"
-                        app:boxBackgroundColor="@color/rr_surface_soft"
-                        app:boxCornerRadiusBottomEnd="14dp"
-                        app:boxCornerRadiusBottomStart="14dp"
-                        app:boxCornerRadiusTopEnd="14dp"
-                        app:boxCornerRadiusTopStart="14dp">
-
-                        <com.google.android.material.textfield.MaterialAutoCompleteTextView
-                            android:id="@+id/formatInput"
+                        <TextView
+                            android:id="@+id/videoEmpty"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="none" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_marginTop="10dp"
+                            android:text="@string/video_empty"
+                            android:textColor="@color/rr_muted"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+
+                        <LinearLayout
+                            android:id="@+id/videoList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/video_note"
+                            android:textColor="@color/rr_muted"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <!-- Audio -->
+
+                    <LinearLayout
+                        android:id="@+id/audioSection"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/audioEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="@string/audio_empty"
+                            android:textColor="@color/rr_muted"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+
+                        <LinearLayout
+                            android:id="@+id/audioList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/audio_note"
+                            android:textColor="@color/rr_muted"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <!-- Images -->
+
+                    <LinearLayout
+                        android:id="@+id/imagesSection"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/imagesSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:textColor="@color/rr_text_soft"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/imagesEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="@string/images_empty"
+                            android:textColor="@color/rr_muted"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+
+                        <LinearLayout
+                            android:id="@+id/imagesList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:orientation="vertical" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+
+            <!-- First-run hint -->
+
+            <TextView
+                android:id="@+id/homeHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:gravity="center"
+                android:lineSpacingExtra="2dp"
+                android:text="@string/home_hint"
+                android:textColor="@color/rr_muted"
+                android:textSize="12sp" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 
-    <!-- Pinned action bar -->
+    <!-- Pinned status / progress -->
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/actionBar"
@@ -541,16 +604,6 @@
                 android:visibility="gone"
                 app:trackCornerRadius="4dp"
                 app:trackThickness="6dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/downloadButton"
-                android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:layout_marginTop="10dp"
-                android:text="@string/download"
-                android:textSize="15sp"
-                android:visibility="gone"
-                app:cornerRadius="16dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/cancelButton"

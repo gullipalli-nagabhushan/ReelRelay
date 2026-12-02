@@ -43,6 +43,17 @@
             android:maxLines="2"
             android:textColor="@color/rr_muted"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/imageStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:text="@string/downloaded_status"
+            android:textColor="@color/rr_green"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
     </LinearLayout>
 
     <com.google.android.material.button.MaterialButton

@@ -561,12 +561,17 @@ extraction, merging and audio conversion all run on the phone.
 - Paste a link or share one from the YouTube, Instagram or Facebook app.
 - The app shows the thumbnail, title, duration and an inline ExoPlayer preview
   of the smallest progressive stream.
-- The format picker mirrors the desktop catalogue: the same heights (up to 8K),
-  up to three codec families per height (H.264, H.265, AV1, VP9), fps/HDR/Portrait
-  badges, estimated sizes, a starred suggestion, and the five audio profiles
-  (MP3 320, MP3 192, M4A 256, FLAC, WAV). Instagram/Facebook, which usually
-  expose a single progressive file, get their audio extracted from that file.
-- Instagram photo posts and carousels work too. An **Images** card lists every
+- The download panel mirrors the desktop page with three tabs — **Video**,
+  **Audio** and **Images** — and a download button on every row. The tabs show
+  their option counts, empty tabs are disabled, and the row you saved changes to
+  a green **Downloaded** badge so the result is obvious.
+- The format catalogue mirrors the desktop catalogue: the same heights (up to
+  8K), up to three codec families per height (H.264, H.265, AV1, VP9),
+  fps/HDR/Portrait badges, estimated sizes, a starred suggestion, and the five
+  audio profiles (MP3 320, MP3 192, M4A 256, FLAC, WAV). Instagram/Facebook,
+  which usually expose a single progressive file, get their audio extracted
+  from that file.
+- Instagram photo posts and carousels work too. The **Images** tab lists every
   carousel slide at its original resolution with a download button, numbers
   carousel filenames so the order survives, and offers a **Cover image** for a
   normal video link. Image-only posts no longer fail with "no downloadable
@@ -575,10 +580,11 @@ extraction, merging and audio conversion all run on the phone.
 - Instagram and Facebook frequently require a logged-in session for private
   Reels, carousels and Videos. Sign in on the **Settings** screen and the app
   captures the resulting cookies from an in-app WebView, keeping them in
-  private storage for both extraction and download. You can still import an
-  external `cookies.txt` instead. Failures caused by login requirements, rate
-  limits or region locks are explained in plain language instead of a raw
-  yt-dlp traceback.
+  private storage for both extraction and download. Once cookies are saved the
+  login buttons are replaced by a green **Cookies added** summary, so there is
+  nothing to sign into again; a fallback `cookies.txt` import stays on the
+  Settings screen. Failures caused by login requirements, rate limits or region
+  locks are explained in plain language instead of a raw yt-dlp traceback.
 - A **Settings** screen mirrors the desktop environment as dropdowns: maximum
   video height, parallel downloads on/off, connections per file and the adaptive
   segment bounds. The optional Groq API key is encrypted with the Android

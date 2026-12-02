@@ -8,6 +8,7 @@ import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
@@ -199,12 +200,26 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun refreshCookies() {
         val has = CookieStore.hasCookies(this)
-        binding.cookiesStatus.text = if (has) {
-            getString(R.string.cookies_loaded) + " · " + CookieStore.summary(this)
-        } else {
-            getString(R.string.settings_cookies_none)
-        }
+        // Once a session exists, signing in again is unnecessary. Keep the
+        // screen calm: show what was added and a single Clear action.
+        binding.loginInstagram.isVisible = !has
+        binding.loginFacebook.isVisible = !has
+        binding.sessionNote.isVisible = !has
+        binding.cookiesImport.isVisible = !has
         binding.cookiesClear.isVisible = has
+
+        if (has) {
+            val summary = CookieStore.summary(this)
+            binding.cookiesStatus.text = if (summary.isBlank()) {
+                getString(R.string.settings_cookies_added_plain)
+            } else {
+                getString(R.string.settings_cookies_added, summary)
+            }
+            binding.cookiesStatus.setTextColor(ContextCompat.getColor(this, R.color.rr_green))
+        } else {
+            binding.cookiesStatus.text = getString(R.string.settings_cookies_none)
+            binding.cookiesStatus.setTextColor(ContextCompat.getColor(this, R.color.rr_text_soft))
+        }
     }
 
     private fun importCookies(uri: Uri) {

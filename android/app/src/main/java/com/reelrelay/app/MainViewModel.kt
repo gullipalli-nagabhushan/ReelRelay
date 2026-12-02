@@ -1,7 +1,6 @@
 package com.reelrelay.app
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yausername.youtubedl_android.YoutubeDL
@@ -25,7 +24,6 @@ data class MainUiState(
     val loadingInfo: Boolean = false,
     val info: MediaSummary? = null,
     val choices: List<FormatChoice> = emptyList(),
-    val selectedIndex: Int = 0,
     val playlist: PlaylistListing? = null,
     val downloading: Boolean = false,
     val progress: Int = 0,
@@ -34,6 +32,10 @@ data class MainUiState(
     val error: String? = null,
     val savedName: String? = null,
     val cookiesLoaded: Boolean = false,
+    /** Keys of formats or images already saved during this preview. */
+    val completedKeys: Set<String> = emptySet(),
+    /** The format or image currently downloading, for per-row feedback. */
+    val activeKey: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -80,6 +82,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     savedName = null,
                     progress = 0,
                     indeterminate = false,
+                    completedKeys = emptySet(),
+                    activeKey = null,
                 )
             }
             try {
@@ -114,7 +118,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 info = summary,
                 choices = summary.choices,
                 playlist = null,
-                selectedIndex = 0,
                 error = if (summary.choices.isEmpty() && summary.images.isEmpty()) {
                     "No downloadable formats were found for this link."
                 } else {
@@ -143,7 +146,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 info = summary,
                 choices = summary.choices,
                 playlist = listing,
-                selectedIndex = 0,
                 error = null,
             )
         }
@@ -166,60 +168,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return null
     }
 
-    fun select(index: Int) {
-        _state.update { it.copy(selectedIndex = index) }
-    }
-
-    fun importCookies(uri: Uri) {
-        viewModelScope.launch {
-            val count = withContext(Dispatchers.IO) {
-                runCatching { CookieStore.import(app, uri) }.getOrNull()
-            }
-            if (count == null) {
-                _state.update {
-                    it.copy(
-                        error = "That file is not a Netscape cookies.txt. Export cookies from a " +
-                            "logged-in browser (for example with the \"Get cookies.txt\" extension).",
-                    )
-                }
-            } else {
-                _state.update {
-                    it.copy(
-                        cookiesLoaded = true,
-                        error = null,
-                        status = "Cookies imported — $count entries. Instagram and Facebook links " +
-                            "can now use your session.",
-                    )
-                }
-            }
-        }
-    }
-
-    fun clearCookies() {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { CookieStore.clear(app) }
-            _state.update {
-                it.copy(cookiesLoaded = false, status = "Cookies removed.", error = null)
-            }
-        }
-    }
-
-    fun dismissMessage() {
-        _state.update { it.copy(error = null, status = "") }
-    }
-
     /** Reflects a session captured by the in-app login screen. */
     fun refreshSession() {
         _state.update { it.copy(cookiesLoaded = CookieStore.hasCookies(app)) }
     }
 
-    fun startDownload() {
+    /**
+     * Starts one format chosen from a Video or Audio row.
+     *
+     * Keeping the choice explicit means every row can download its own format
+     * without a shared dropdown, and [activeKey] lets the UI show progress on
+     * exactly that row.
+     */
+    fun startDownload(choice: FormatChoice) {
         val snapshot = _state.value
         val info = snapshot.info ?: return
         val url = info.webpageUrl.ifBlank { return }
-        val choice = snapshot.choices.getOrNull(snapshot.selectedIndex) ?: return
         if (snapshot.downloading) return
 
+        val key = choice.downloadKey()
         val processId = "reelrelay-${System.currentTimeMillis()}"
         currentProcessId = processId
         val settings = SettingsStore.load(app)
@@ -234,14 +201,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     status = string(R.string.downloading),
                     error = null,
                     savedName = null,
+                    activeKey = key,
                 )
             }
             try {
                 val playlist = snapshot.playlist
                 if (playlist != null) {
-                    downloadPlaylist(playlist, choice, processId, settings)
+                    downloadPlaylist(playlist, choice, processId, settings, key)
                 } else {
-                    downloadSingle(url, info.title, choice, processId, info.audioMeta(), settings)
+                    downloadSingle(url, info.title, choice, processId, info.audioMeta(), settings, key)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -253,7 +221,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ?: "The download failed."
                 }
                 _state.update {
-                    it.copy(downloading = false, indeterminate = false, status = "", error = message)
+                    it.copy(
+                        downloading = false,
+                        indeterminate = false,
+                        status = "",
+                        error = message,
+                        activeKey = null,
+                    )
                 }
             } finally {
                 currentProcessId = null
@@ -274,6 +248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (snapshot.downloading) return
 
         val processId = "reelrelay-image-${System.currentTimeMillis()}"
+        val key = image.downloadKey()
         currentProcessId = processId
         downloadJob = viewModelScope.launch {
             _state.update {
@@ -284,6 +259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     status = "Downloading ${image.label}…",
                     error = null,
                     savedName = null,
+                    activeKey = key,
                 )
             }
             var produced: File? = null
@@ -330,11 +306,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         progress = 100,
                         indeterminate = false,
                         status = if (uri != null) {
-                            "Saved · ${location ?: "Downloads/ReelRelay"}"
+                            "Downloaded · ${location ?: "Downloads/ReelRelay"}"
                         } else {
                             "The image could not be saved."
                         },
                         savedName = if (uri != null) file.name else null,
+                        completedKeys = if (uri != null) it.completedKeys + key else it.completedKeys,
+                        activeKey = null,
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -347,6 +325,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         status = "",
                         error = friendlyError(t.message, CookieStore.hasCookies(app))
                             ?: "The image download failed.",
+                        activeKey = null,
                     )
                 }
             } finally {
@@ -363,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         processId: String,
         meta: AudioMeta?,
         settings: DownloadSettings,
+        key: String,
     ) {
         var produced: File? = null
         var lastPercent = -1
@@ -403,11 +383,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     progress = 100,
                     indeterminate = false,
                     status = if (uri != null) {
-                        "Saved · ${location ?: "Downloads/ReelRelay"}"
+                        "Downloaded · ${location ?: "Downloads/ReelRelay"}"
                     } else {
                         "The file could not be saved."
                     },
                     savedName = if (uri != null) file.name else null,
+                    completedKeys = if (uri != null) it.completedKeys + key else it.completedKeys,
+                    activeKey = null,
                 )
             }
         } finally {
@@ -425,6 +407,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         choice: FormatChoice,
         processId: String,
         settings: DownloadSettings,
+        key: String,
     ) {
         val total = listing.entries.size
         val cookies = cookiesPath()
@@ -506,7 +489,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             (choice.video == null && choice.mergeTo == null && choice.height == 0)
         val kind = if (audioOnly) "audio files" else "files"
         val message = buildString {
-            append("Saved $saved of $total $kind to Downloads/ReelRelay")
+            append("Downloaded $saved of $total $kind to Downloads/ReelRelay")
             if (failed.isNotEmpty()) {
                 append(". Skipped ")
                 append(failed.take(3).joinToString(", "))
@@ -520,6 +503,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 indeterminate = false,
                 status = message,
                 savedName = if (saved > 0) "$saved $kind" else null,
+                completedKeys = if (saved > 0) it.completedKeys + key else it.completedKeys,
+                activeKey = null,
             )
         }
     }
@@ -533,6 +518,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 indeterminate = false,
                 status = "",
                 error = "Download cancelled.",
+                activeKey = null,
             )
         }
     }
