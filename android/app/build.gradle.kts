@@ -26,8 +26,8 @@ android {
         applicationId = "com.reelrelay.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
-        versionName = "3.7.0"
+        versionCode = 9
+        versionName = "3.8.0"
 
         ndk {
             abiFilters += reelrelayAbis

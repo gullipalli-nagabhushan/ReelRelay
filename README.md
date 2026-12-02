@@ -46,9 +46,9 @@ user.
 
 | Capability | Details |
 | --- | --- |
-| Multi-platform | YouTube (videos, Shorts, Music), Instagram (reels, video posts, photo posts, carousels, IGTV), Facebook (videos, reels, watch) |
+| Multi-platform | YouTube (videos, Shorts, Music, community posts), Instagram (reels, video posts, photo posts, carousels, IGTV), Facebook (videos, reels, watch) |
 | Up to 8K | Every real stream the source exposes, bounded by `MAX_VIDEO_HEIGHT` (4320p by default) |
-| Photo posts | Instagram photos and carousel entries download individually at their original resolution |
+| Photo posts | Instagram and YouTube post photos and carousel entries download individually at their original resolution |
 | Video codecs | H.264, H.265, AV1 and VP9; MP4/WebM containers; HDR and high-frame-rate detection |
 | Audio formats | Original stream, MP3 320/192, FLAC, M4A (AAC 256), WAV |
 | Metadata | Title, artist, album, composer, genre, year and track, editable before download |
@@ -453,6 +453,13 @@ resolution; video and audio links get one **Cover image** option built from the
 best thumbnail, which is the same artwork used for the audio tags. Images are
 relayed byte-for-byte and are never re-encoded.
 
+YouTube community posts (`youtube.com/post/…`) are not videos, so yt-dlp cannot
+read them as a watch URL. The extractor fetches the post page instead, reads the
+photo carousel from its `ytInitialData`, and asks Google's CDN for the original
+upload rather than the square preview. A post whose attachment is a video is
+handed back to the normal video extractor, so it keeps every quality and audio
+profile. Text-only and poll posts explain that they have no media to download.
+
 ### Audio tags and lyrics
 
 Audio downloads carry title, artist, album artist, album, composer, genre,
@@ -577,6 +584,10 @@ extraction, merging and audio conversion all run on the phone.
   normal video link. Image-only posts no longer fail with "no downloadable
   formats"; extraction reads yt-dlp's raw JSON so carousel entries and the
   original thumbnail size are preserved.
+- YouTube community posts work as well. A `/post/…` link is read from the post
+  page itself, so photo posts and carousels appear in the **Images** tab at the
+  original upload size, while a post with an attached video is downloaded with
+  the normal video and audio options.
 - Instagram and Facebook frequently require a logged-in session for private
   Reels, carousels and Videos. Sign in on the **Settings** screen and the app
   captures the resulting cookies from an in-app WebView, keeping them in

@@ -7,6 +7,8 @@ keeps the download pipeline easy to reason about (and easy to unit test).
 
 from __future__ import annotations
 
+import http.cookiejar
+import json
 import logging
 import re
 import threading
@@ -15,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
 
+import httpx
 import yt_dlp
 
 from . import ai_lyrics, config, lyrics
@@ -44,6 +47,7 @@ class UnavailableError(Exception):
 
 _BARE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YOUTUBE_POST_PATH = re.compile(r"^/post/([A-Za-z0-9_-]{10,})/?$")
 _YOUTUBE_HOSTS = {
     "youtube.com",
     "m.youtube.com",
@@ -109,6 +113,7 @@ class Source:
     key: str
     url: str
     video_id: str | None = None
+    post_id: str | None = None
 
     @property
     def label(self) -> str:
@@ -191,6 +196,21 @@ def extract_video_id(raw_url: str | None) -> str | None:
     return None
 
 
+def extract_post_id(raw_url: str | None) -> str | None:
+    """Return the id of a YouTube community post, or None for other links."""
+    if not raw_url:
+        return None
+
+    parsed = _parse(str(raw_url).strip())
+    if parsed is None:
+        return None
+    if (parsed.hostname or "").lower() not in _YOUTUBE_HOSTS:
+        return None
+
+    match = _YOUTUBE_POST_PATH.match(parsed.path or "")
+    return match.group(1) if match else None
+
+
 def detect_platform(raw_url: str | None) -> str | None:
     """Return ``youtube``/``instagram``/``facebook`` for a supported link."""
     if not raw_url:
@@ -206,7 +226,7 @@ def detect_platform(raw_url: str | None) -> str | None:
     host = (parsed.hostname or "").lower()
     path = (parsed.path or "/").lower()
 
-    if host in _YOUTUBE_HOSTS and extract_video_id(raw):
+    if host in _YOUTUBE_HOSTS and (extract_video_id(raw) or extract_post_id(raw)):
         return "youtube"
 
     if host in _INSTAGRAM_HOSTS:
@@ -250,12 +270,28 @@ def resolve_source(raw_url: str | None) -> Source:
 
     if platform == "youtube":
         video_id = extract_video_id(raw_url)
-        assert video_id is not None
-        return Source(
-            platform="youtube",
-            key=f"youtube:{video_id}",
-            url=f"https://www.youtube.com/watch?v={video_id}",
-            video_id=video_id,
+        if video_id:
+            return Source(
+                platform="youtube",
+                key=f"youtube:{video_id}",
+                url=f"https://www.youtube.com/watch?v={video_id}",
+                video_id=video_id,
+            )
+
+        post_id = extract_post_id(raw_url)
+        if post_id:
+            # Community posts are not videos, so yt-dlp cannot read them as a
+            # watch URL. Keep the canonical post URL and resolve its attachment
+            # during extraction.
+            return Source(
+                platform="youtube",
+                key=f"youtube:post:{post_id}",
+                url=f"https://www.youtube.com/post/{post_id}",
+                post_id=post_id,
+            )
+
+        raise ExtractionError(
+            "That YouTube link is not a video or community post. Paste a watch, Shorts, live or /post/ link."
         )
 
     parsed = _parse(raw_url)
@@ -402,6 +438,301 @@ def _has_image(info: dict[str, Any]) -> bool:
     return any(_has_image(entry) for entry in (info.get("_entries") or []))
 
 
+# --------------------------------------------------------------------------- #
+# YouTube community posts
+# --------------------------------------------------------------------------- #
+
+_POST_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+)
+
+
+@dataclass(frozen=True)
+class _PostImage:
+    url: str
+    width: int = 0
+    height: int = 0
+
+
+@dataclass(frozen=True)
+class _YouTubePost:
+    post_id: str
+    author: str
+    text: str
+    images: tuple[_PostImage, ...]
+    video_id: str | None = None
+
+
+def _find_json(node: Any, key: str) -> Any:
+    """Depth-first search for a key inside the page's ``ytInitialData`` tree."""
+    if isinstance(node, dict):
+        if key in node:
+            return node[key]
+        for value in node.values():
+            found = _find_json(value, key)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = _find_json(value, key)
+            if found is not None:
+                return found
+    return None
+
+
+def _initial_data(html: str) -> dict[str, Any] | None:
+    """Parse the JSON object assigned to ``ytInitialData`` in a YouTube page."""
+    marker = html.find("ytInitialData")
+    if marker < 0:
+        return None
+    start = html.find("{", marker)
+    if start < 0:
+        return None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(html, start)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _runs_text(value: Any) -> str:
+    """Join YouTube's ``{"runs": [{"text": ...}]}`` rich-text nodes."""
+    if not isinstance(value, dict):
+        return ""
+    runs = value.get("runs")
+    if not isinstance(runs, list):
+        return ""
+    return "".join(
+        str(run.get("text") or "") for run in runs if isinstance(run, dict)
+    ).strip()
+
+
+def _largest_thumbnail(thumbnails: Any) -> dict[str, Any] | None:
+    if not isinstance(thumbnails, list):
+        return None
+    valid = [
+        thumb
+        for thumb in thumbnails
+        if isinstance(thumb, dict) and str(thumb.get("url") or "")
+    ]
+    if not valid:
+        return None
+    return max(valid, key=lambda thumb: (thumb.get("width") or 0) * (thumb.get("height") or 0))
+
+
+def _original_youtube_image(url: str) -> str:
+    """Ask Google's CDN for the uploaded image instead of a cropped preview."""
+    raw = str(url or "").strip()
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    if not raw:
+        return ""
+    host = (urlparse(raw).hostname or "").lower()
+    if not (host.endswith("ggpht.com") or host.endswith("googleusercontent.com")):
+        return raw
+    # Thumbnail URLs end in "=s1080-c-fcrop64=..."; replacing everything from
+    # the size parameter with "=s0" returns the original upload.
+    marker = raw.rfind("=s")
+    if marker > raw.rfind("/"):
+        return raw[:marker] + "=s0"
+    return raw
+
+
+def _post_images(attachment: Any) -> list[_PostImage]:
+    if not isinstance(attachment, dict):
+        return []
+
+    candidates: list[Any] = []
+    multi = attachment.get("postMultiImageRenderer")
+    if isinstance(multi, dict):
+        candidates.extend(multi.get("images") or [])
+    single = attachment.get("backstageImageRenderer")
+    if isinstance(single, dict):
+        candidates.append({"backstageImageRenderer": single})
+    if not candidates:
+        renderer = _find_json(attachment, "backstageImageRenderer")
+        if isinstance(renderer, dict):
+            candidates.append({"backstageImageRenderer": renderer})
+
+    images: list[_PostImage] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        renderer = (
+            candidate.get("backstageImageRenderer")
+            if isinstance(candidate, dict)
+            else None
+        )
+        if not isinstance(renderer, dict):
+            continue
+        image = renderer.get("image") or {}
+        thumb = _largest_thumbnail(image.get("thumbnails") or [])
+        if not thumb:
+            continue
+        url = _original_youtube_image(str(thumb.get("url") or ""))
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        images.append(
+            _PostImage(
+                url=url,
+                width=int(thumb.get("width") or 0),
+                height=int(thumb.get("height") or 0),
+            )
+        )
+    return images
+
+
+def _post_video_id(attachment: Any) -> str | None:
+    if not isinstance(attachment, dict):
+        return None
+    for key in ("videoRenderer", "compactVideoRenderer", "gridVideoRenderer"):
+        renderer = attachment.get(key)
+        if isinstance(renderer, dict):
+            video_id = str(renderer.get("videoId") or "")
+            if video_id:
+                return video_id
+
+    renderer = _find_json(attachment, "videoRenderer")
+    if isinstance(renderer, dict):
+        video_id = str(renderer.get("videoId") or "")
+        if video_id:
+            return video_id
+
+    endpoint = _find_json(attachment, "watchEndpoint")
+    if isinstance(endpoint, dict):
+        video_id = str(endpoint.get("videoId") or "")
+        if video_id:
+            return video_id
+    return None
+
+
+def parse_youtube_post(html: str, source_url: str) -> _YouTubePost | None:
+    """Read the post body and attachment from a rendered YouTube post page."""
+    data = _initial_data(html)
+    if data is None:
+        return None
+    post = _find_json(data, "backstagePostRenderer")
+    if not isinstance(post, dict):
+        return None
+
+    post_id = str(post.get("postId") or extract_post_id(source_url) or "")
+    if not post_id:
+        return None
+    attachment = post.get("backstageAttachment") or {}
+    return _YouTubePost(
+        post_id=post_id,
+        author=_runs_text(post.get("authorText")),
+        text=_runs_text(post.get("contentText")),
+        images=tuple(_post_images(attachment)),
+        video_id=_post_video_id(attachment),
+    )
+
+
+def _cookie_jar() -> httpx.Cookies | None:
+    path = config.COOKIES_FILE
+    if not path:
+        return None
+    try:
+        jar = http.cookiejar.MozillaCookieJar(path)
+        jar.load(ignore_discard=True, ignore_expires=True)
+    except (OSError, http.cookiejar.LoadError):
+        return None
+    return httpx.Cookies(jar)
+
+
+def _fetch_youtube_post_html(url: str) -> str:
+    headers = {
+        "User-Agent": _POST_USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    try:
+        with httpx.Client(
+            timeout=httpx.Timeout(20.0, connect=10.0),
+            follow_redirects=True,
+            cookies=_cookie_jar(),
+        ) as client:
+            response = client.get(url, headers=headers)
+            response.raise_for_status()
+            return response.text
+    except httpx.HTTPError as exc:
+        logger.warning("YouTube post fetch failed for %s: %s", url, exc)
+        raise ExtractionError(
+            "Could not read this YouTube post. It may be private, deleted, or region-locked."
+        ) from exc
+
+
+def _post_title(text: str, author: str) -> str:
+    compact = " ".join(str(text or "").split())
+    if compact:
+        return compact[:200]
+    if author:
+        return f"Post by {author}"
+    return "YouTube post"
+
+
+def _post_image_info(source: Source, post: _YouTubePost) -> dict[str, Any]:
+    title = _post_title(post.text, post.author)
+    headers = {
+        "User-Agent": _POST_USER_AGENT,
+        "Referer": source.url,
+        "Origin": "https://www.youtube.com",
+    }
+    entries: list[dict[str, Any]] = []
+    for index, image in enumerate(post.images, start=1):
+        entries.append(
+            {
+                "id": f"{post.post_id}-{index}",
+                "title": title,
+                "uploader": post.author,
+                "channel": post.author,
+                "description": post.text,
+                "thumbnail": image.url,
+                # The page only exposes square crops; the "=s0" URL above is
+                # the uncropped upload, so its preview dimensions would be
+                # misleading. Report it as "Original size" instead.
+                "thumbnails": [{"url": image.url}],
+                "webpage_url": source.url,
+                "extractor": "youtube",
+                "extractor_key": "Youtube",
+                "http_headers": headers,
+            }
+        )
+
+    return {
+        "id": post.post_id,
+        "title": title,
+        "uploader": post.author,
+        "channel": post.author,
+        "description": post.text,
+        "thumbnail": entries[0]["thumbnail"],
+        "thumbnails": [{"url": image.url} for image in post.images],
+        "webpage_url": source.url,
+        "extractor": "youtube",
+        "extractor_key": "Youtube",
+        "http_headers": headers,
+        "_entries": entries,
+        "_media_kind": "image",
+    }
+
+
+def _youtube_post_info(source: Source) -> dict[str, Any]:
+    assert source.post_id is not None
+    post = parse_youtube_post(_fetch_youtube_post_html(source.url), source.url)
+    if post is None:
+        raise ExtractionError(
+            "This YouTube post could not be read. It may be private or deleted."
+        )
+    if post.video_id:
+        # The post is a wrapper around an ordinary video; reuse the full video
+        # extractor so formats, captions and metadata stay identical.
+        return dict(get_info(canonical_url(post.video_id)))
+    if not post.images:
+        raise ExtractionError("This YouTube post has no photo or video to download.")
+    return _post_image_info(source, post)
+
+
 def get_info(raw_url: str, *, use_cache: bool = True) -> dict[str, Any]:
     """Extract raw yt-dlp information for one video on a supported platform."""
     source = resolve_source(raw_url)
@@ -417,8 +748,13 @@ def get_info(raw_url: str, *, use_cache: bool = True) -> dict[str, Any]:
             return cached
 
     try:
-        with yt_dlp.YoutubeDL(_ydl_options()) as ydl:
-            info = ydl.extract_info(source.url, download=False)
+        if source.post_id:
+            info = _youtube_post_info(source)
+        else:
+            with yt_dlp.YoutubeDL(_ydl_options()) as ydl:
+                info = ydl.extract_info(source.url, download=False)
+    except ExtractionError:
+        raise
     except yt_dlp.utils.DownloadError as exc:
         logger.warning("yt-dlp failed for %s: %s", source.url, exc)
         raise ExtractionError(_friendly_error(str(exc), source.platform)) from exc
@@ -433,6 +769,20 @@ def get_info(raw_url: str, *, use_cache: bool = True) -> dict[str, Any]:
 
     if not info:
         raise ExtractionError(f"{source.label} did not return any information for this link.")
+
+    if source.post_id:
+        # Post metadata is already shaped like a media entry (or is the
+        # attached video's info). Keep the post URL as the user-facing source
+        # while leaving the watch URL intact for video attachments.
+        info = dict(info)
+        info["_platform"] = "youtube"
+        info["_source_url"] = source.url
+        info.setdefault("webpage_url", source.url)
+        info.setdefault("_media_kind", "image")
+        info.setdefault("_video_id", source.post_id)
+        if use_cache:
+            _info_cache.put(source.key, info)
+        return info
 
     if info.get("_type") == "playlist":
         entries = [entry for entry in (info.get("entries") or []) if entry]

@@ -125,7 +125,14 @@ class DownloadRepository(private val context: Context) {
         cookiesPath: String?,
         processId: String = "",
     ): MediaInfo = withContext(Dispatchers.IO) {
-        val request = YoutubeDLRequest(url).apply {
+        // yt-dlp sees /post/<id> as a channel tab and fails. Resolve the post
+        // ourselves: photos become an image catalogue, while an attached video
+        // is passed back to yt-dlp as a normal watch URL.
+        val post = YouTubePost.extract(url)
+        if (post is YouTubePostResult.Images) return@withContext post.info
+        val target = if (post is YouTubePostResult.Video) post.watchUrl else url
+
+        val request = YoutubeDLRequest(target).apply {
             addOption("--dump-single-json")
             addOption("--no-warnings")
             addOption("--ignore-no-formats-error")

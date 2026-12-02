@@ -27,7 +27,9 @@ def cover_candidates(info: dict[str, Any]) -> list[str]:
     """High-resolution JPEG candidates first, then whatever yt-dlp found."""
     video_id = info.get("_video_id") or info.get("id") or ""
     urls: list[str] = []
-    if video_id and str(info.get("_platform") or "youtube").lower() == "youtube":
+    # Community-post ids are much longer than YouTube's 11-character video id;
+    # inventing i.ytimg.com URLs for them only produces 404s.
+    if len(str(video_id)) == 11 and str(info.get("_platform") or "youtube").lower() == "youtube":
         urls.extend(
             [
                 f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg",

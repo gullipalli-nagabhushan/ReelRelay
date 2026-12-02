@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- YouTube community posts. `/post/…` links now preview and download in the web
+  and Android apps: photo posts and carousels appear in the **Images** tab at the
+  original upload size, and a post with an attached video is handled by the
+  normal video extractor. yt-dlp cannot read `/post/` URLs, so the post page is
+  parsed directly; text-only and poll posts explain that there is no media.
 - Adaptive ranged-download segment size. The accelerator now sizes each HTTP
   `Range` segment from the file size, targeting about four segments per
   connection and clamping between `PARALLEL_SEGMENT_MIN_MB` (2 MiB) and
