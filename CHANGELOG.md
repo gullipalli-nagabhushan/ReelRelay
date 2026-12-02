@@ -142,6 +142,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The web home page now accepts YouTube community-post links. Its client-side
+  check only recognised watch, Shorts, live and embed URLs, so a `/post/…` link
+  was blocked with "Paste a YouTube … video link" before the form was submitted
+  even though the server could already read it. The check now matches the same
+  post ids the backend does.
 - Web downloads no longer fail with `HTTP 403` on YouTube streams that reject
   an open-ended `Range` request. Small files (including a 3.5 MB audio track)
   now use the bounded-range proxy instead of being handed to ffmpeg directly,

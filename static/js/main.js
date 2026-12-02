@@ -33,6 +33,7 @@
     ]);
 
     const SHORT_PREFIXES = ['/embed/', '/v/', '/shorts/', '/live/'];
+    const YOUTUBE_POST_PATH = /^\/post\/[A-Za-z0-9_-]{10,}\/?$/;
     const INSTAGRAM_PREFIXES = ['/p/', '/reel/', '/reels/', '/tv/', '/stories/'];
     const FACEBOOK_HINTS = ['/watch', '/video.php', '/videos/', '/reel/', '/reels/', '/share/', '/stories/'];
 
@@ -69,6 +70,10 @@
             const parts = parsed.pathname.split('/').filter(Boolean);
             return /^[A-Za-z0-9_-]{11}$/.test(parts[1] || '');
         }
+
+        // Community posts use a much longer, case-sensitive id and are handled
+        // by the backend instead of yt-dlp.
+        if (YOUTUBE_POST_PATH.test(parsed.pathname)) return true;
 
         return false;
     }
