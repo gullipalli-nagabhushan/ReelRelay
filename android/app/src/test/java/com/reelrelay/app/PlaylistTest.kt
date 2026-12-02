@@ -1,7 +1,5 @@
 package com.reelrelay.app
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.yausername.youtubedl_android.mapper.VideoInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,8 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaylistTest {
-
-    private val mapper = ObjectMapper()
 
     private val ytPayload = """
         {
@@ -34,7 +30,7 @@ class PlaylistTest {
     """.trimIndent()
 
     private fun sample(): MediaSummary =
-        buildSummary(mapper.readValue(ytPayload, VideoInfo::class.java))
+        buildSummary(requireNotNull(parseMediaInfo(ytPayload)))
 
     private val flatPlaylist = """
         {

@@ -1,7 +1,5 @@
 package com.reelrelay.app
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.yausername.youtubedl_android.mapper.VideoInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,8 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FormatsTest {
-
-    private val mapper = ObjectMapper()
 
     private val payload = """
         {
@@ -37,7 +33,7 @@ class FormatsTest {
     """.trimIndent()
 
     private fun summary(json: String = payload): MediaSummary =
-        buildSummary(mapper.readValue(json, VideoInfo::class.java))
+        buildSummary(requireNotNull(parseMediaInfo(json)))
 
     @Test
     fun `preview uses a browser-playable progressive stream`() {
@@ -321,6 +317,107 @@ class FormatsTest {
         )
 
         assertEquals(listOf("https://scontent.example/cover.jpg"), summary.coverCandidates)
+    }
+
+    @Test
+    fun `instagram photo posts expose their original image`() {
+        val summary = summary(
+            """
+                {
+                  "id": "DfiCSKZscRa",
+                  "title": "Video by baneshwar.mahadev.talegaon",
+                  "webpage_url": "https://www.instagram.com/p/DfiCSKZscRa/",
+                  "extractor": "instagram",
+                  "thumbnails": [
+                    {"url": "https://scontent.example/small.jpg", "width": 640, "height": 853},
+                    {"url": "https://scontent.example/full.jpg", "width": 3072, "height": 4096}
+                  ]
+                }
+            """.trimIndent(),
+        )
+
+        assertTrue(summary.isImagePost)
+        assertEquals("Photo by baneshwar.mahadev.talegaon", summary.title)
+        assertEquals(1, summary.images.size)
+        assertEquals("Photo", summary.images.first().label)
+        assertEquals("https://scontent.example/full.jpg", summary.images.first().url)
+        assertEquals("3072×4096 JPG", summary.images.first().detail)
+        assertEquals("image/jpeg", summary.images.first().mime)
+    }
+
+    @Test
+    fun `carousel entries become numbered images and video covers`() {
+        val summary = summary(
+            """
+                {
+                  "id": "carousel",
+                  "title": "Post by creator",
+                  "webpage_url": "https://www.instagram.com/p/abc/",
+                  "extractor": "instagram",
+                  "entries": [
+                    {"id": "a", "thumbnail": "https://scontent.example/a.jpg",
+                     "thumbnails": [{"url": "https://scontent.example/a.jpg", "width": 1080, "height": 1350}]},
+                    {"id": "b", "thumbnail": "https://scontent.example/b.jpg",
+                     "thumbnails": [{"url": "https://scontent.example/b.jpg", "width": 1080, "height": 1350}]},
+                    {"id": "c", "formats": [
+                      {"format_id": "1", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+                       "width": 720, "height": 1280, "tbr": 1800, "url": "https://scontent.example/c.mp4"}],
+                     "thumbnail": "https://scontent.example/c.jpg",
+                     "thumbnails": [{"url": "https://scontent.example/c.jpg", "width": 720, "height": 1280}]}
+                  ]
+                }
+            """.trimIndent(),
+        )
+
+        assertEquals(3, summary.images.size)
+        assertEquals(listOf("Image 1", "Image 2", "Cover image"), summary.images.map { it.label })
+        assertEquals(listOf("Photo 1 of 3", "Photo 2 of 3", "Cover"), summary.images.map { it.quality })
+    }
+
+    @Test
+    fun `max height hides larger rows but keeps audio`() {
+        val json = """
+            {
+              "title": "Capped",
+              "duration": 60,
+              "webpage_url": "https://youtu.be/abc",
+              "extractor": "youtube",
+              "formats": [
+                {"format_id": "v4k", "ext": "mp4", "vcodec": "avc1.640033", "acodec": "none",
+                 "height": 2160, "width": 3840, "tbr": 20000, "url": "https://m/4k.mp4"},
+                {"format_id": "v1080", "ext": "mp4", "vcodec": "avc1.640028", "acodec": "none",
+                 "height": 1080, "width": 1920, "tbr": 4000, "url": "https://m/1080.mp4"},
+                {"format_id": "a", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
+                 "abr": 128, "url": "https://m/a.m4a"}
+              ]
+            }
+        """.trimIndent()
+
+        val capped = buildSummary(requireNotNull(parseMediaInfo(json)), maxHeight = 1080)
+        val heights = capped.choices.map { it.height }.filter { it > 0 }
+
+        assertEquals(listOf(1080), heights)
+        assertTrue(capped.choices.any { it.extractAudioFormat != null })
+    }
+
+    @Test
+    fun `unsized thumbnails keep the last candidate as the original`() {
+        val summary = summary(
+            """
+                {
+                  "title": "Photo by someone",
+                  "webpage_url": "https://www.instagram.com/p/x/",
+                  "extractor": "instagram",
+                  "thumbnails": [
+                    {"url": "https://scontent.example/1.jpg"},
+                    {"url": "https://scontent.example/2.jpg"},
+                    {"url": "https://scontent.example/3.jpg"}
+                  ]
+                }
+            """.trimIndent(),
+        )
+
+        assertEquals("https://scontent.example/3.jpg", summary.images.single().url)
     }
 
     @Test

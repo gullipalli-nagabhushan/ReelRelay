@@ -76,6 +76,19 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Human-readable Android errors for private posts, login requirements, rate
   limits, age restrictions, region locks, deleted posts and live streams instead
   of raw yt-dlp output.
+- Photo posts, carousels and cover images in the Android app. Extraction now
+  reads yt-dlp's raw JSON so carousel entries and thumbnail dimensions survive;
+  an **Images** card lists every slide at its original resolution, numbers
+  carousel filenames, and offers a **Cover image** for ordinary video links.
+  Image-only posts no longer fail with "no downloadable formats".
+- A Settings screen in the Android app. Max video height (8K through 144p),
+  parallel on/off, connection count and the adaptive 2–10 MiB segment bounds are
+  exposed as dropdowns, mirroring the desktop `.env`. The Groq API key is stored
+  with the Android Keystore, and Instagram/Facebook sign-in happens in an
+  in-app WebView that exports only the resulting session cookies.
+- The desktop adaptive segment rule is now shared by the Android accelerator:
+  about four segments per connection, clamped between the configured minimum and
+  maximum and rounded down to a whole MiB.
 - Parallel-range download accelerator. High-resolution streams that ffmpeg
   must mux are fetched over up to 12 HTTP `Range` connections into a bounded
   in-memory window and exposed to ffmpeg through a localhost URL. On a 4K AV1

@@ -1,7 +1,5 @@
 package com.reelrelay.app
 
-import com.yausername.youtubedl_android.mapper.VideoFormat
-import com.yausername.youtubedl_android.mapper.VideoInfo
 import java.util.Locale
 import kotlin.math.min
 
@@ -55,8 +53,14 @@ data class MediaSummary(
     val choices: List<FormatChoice>,
     /** Cover-art candidates, best (JPEG) first, used when tagging audio. */
     val coverCandidates: List<String> = emptyList(),
+    /** Photos from a carousel, or the one cover image of a video link. */
+    val images: List<ImageChoice> = emptyList(),
+    /** True when the link is a photo post rather than a video. */
+    val isImagePost: Boolean = false,
 ) {
     val coverUrl: String? get() = coverCandidates.firstOrNull()
+
+    val imageCount: Int get() = images.size
 
     /** Tags the downloader writes into an audio file for this media. */
     fun audioMeta(): AudioMeta = AudioMeta(
@@ -65,6 +69,28 @@ data class MediaSummary(
         sourceUrl = webpageUrl,
         coverCandidates = coverCandidates,
     )
+}
+
+/**
+ * One downloadable photo: a carousel slide, a single photo post, or the cover
+ * image of a video link. Mirrors the desktop Images tab, including the original
+ * resolution and media type so the file is saved untouched.
+ */
+data class ImageChoice(
+    val index: Int,
+    val label: String,
+    val quality: String,
+    val detail: String,
+    val url: String,
+    val headers: Map<String, String>,
+    val ext: String,
+    val mime: String,
+    val width: Int = 0,
+    val height: Int = 0,
+    val sizeLabel: String = "Original size",
+    val cover: Boolean = false,
+) {
+    override fun toString(): String = label
 }
 
 /**
@@ -124,16 +150,16 @@ private val FAMILIES = linkedMapOf(
 
 private fun isMissing(codec: String?): Boolean = codec.isNullOrBlank() || codec == "none"
 
-private fun displayHeight(format: VideoFormat): Int {
+private fun displayHeight(format: MediaFormat): Int {
     val width = format.width
     val height = format.height
     return if (width > 0 && height > 0) min(width, height) else height
 }
 
-private fun isVertical(format: VideoFormat): Boolean =
+private fun isVertical(format: MediaFormat): Boolean =
     format.width > 0 && format.height > 0 && format.height > format.width
 
-private fun bitrate(format: VideoFormat): Long =
+private fun bitrate(format: MediaFormat): Long =
     when {
         format.tbr > 0 -> format.tbr.toLong()
         format.abr > 0 -> format.abr.toLong()
@@ -141,7 +167,7 @@ private fun bitrate(format: VideoFormat): Long =
         else -> 0L
     }
 
-private fun estimatedBytes(format: VideoFormat, durationSeconds: Int): Long {
+private fun estimatedBytes(format: MediaFormat, durationSeconds: Int): Long {
     if (format.fileSize > 0) return format.fileSize
     if (format.fileSizeApproximate > 0) return format.fileSizeApproximate
     val rate = bitrate(format)
@@ -200,29 +226,29 @@ private fun codecFamily(codec: String?): String {
     }
 }
 
-private fun isAudioOnly(format: VideoFormat): Boolean =
+private fun isAudioOnly(format: MediaFormat): Boolean =
     isMissing(format.vcodec) && !isMissing(format.acodec) &&
         bitrate(format) > 0 && !format.url.isNullOrBlank()
 
-private fun isProgressive(format: VideoFormat): Boolean =
+private fun isProgressive(format: MediaFormat): Boolean =
     !isMissing(format.vcodec) && !isMissing(format.acodec) && displayHeight(format) > 0
 
-private fun isUsable(format: VideoFormat): Boolean {
+private fun isUsable(format: MediaFormat): Boolean {
     val note = format.formatNote?.lowercase(Locale.US).orEmpty()
     if (note.contains("storyboard") || note.contains("drm")) return false
     return !format.url.isNullOrBlank() || !format.manifestUrl.isNullOrBlank()
 }
 
-private fun isHdr(format: VideoFormat): Boolean {
+private fun isHdr(format: MediaFormat): Boolean {
     val text = listOfNotNull(format.formatNote, format.format)
         .joinToString(" ")
         .lowercase(Locale.US)
     return text.contains("hdr") || text.contains("hlg") || text.contains("pq")
 }
 
-private fun fpsOf(format: VideoFormat): Int = format.fps
+private fun fpsOf(format: MediaFormat): Int = format.fps
 
-private fun audioCodecName(format: VideoFormat): String {
+private fun audioCodecName(format: MediaFormat): String {
     val codec = format.acodec?.lowercase(Locale.US).orEmpty()
     return when {
         codec.startsWith("mp4a") || codec.startsWith("aac") -> "AAC"
@@ -240,7 +266,7 @@ private class CandidateRank(val direct: Int, val container: Int, val bitrate: Lo
         compareValuesBy(this, other, { it.direct }, { it.container }, { it.bitrate })
 }
 
-private fun candidateRank(format: VideoFormat, family: String): CandidateRank {
+private fun candidateRank(format: MediaFormat, family: String): CandidateRank {
     val direct = if (isDirect(format)) 0 else 1
     val ext = format.ext.orEmpty()
     val wanted = FAMILIES[family]?.container
@@ -248,14 +274,14 @@ private fun candidateRank(format: VideoFormat, family: String): CandidateRank {
     return CandidateRank(direct, container, -bitrate(format))
 }
 
-private fun isDirect(format: VideoFormat): Boolean =
+private fun isDirect(format: MediaFormat): Boolean =
     !format.url.isNullOrBlank() && !isManifestUrl(format.url.orEmpty()) &&
         format.manifestUrl.isNullOrBlank()
 
-private fun bestAudioOnly(formats: List<VideoFormat>): VideoFormat? =
+private fun bestAudioOnly(formats: List<MediaFormat>): MediaFormat? =
     formats.filter(::isAudioOnly).maxByOrNull { bitrate(it) }
 
-private fun bestAudioFor(formats: List<VideoFormat>, container: String): VideoFormat? {
+private fun bestAudioFor(formats: List<MediaFormat>, container: String): MediaFormat? {
     val candidates = formats.filter(::isAudioOnly)
     if (candidates.isEmpty()) return null
     val preferredExt = if (container == "mp4") "m4a" else "webm"
@@ -263,28 +289,41 @@ private fun bestAudioFor(formats: List<VideoFormat>, container: String): VideoFo
     return (preferred.ifEmpty { candidates }).maxByOrNull { bitrate(it) }
 }
 
-private fun bestProgressive(format: List<VideoFormat>): VideoFormat? =
+private fun bestProgressive(format: List<MediaFormat>): MediaFormat? =
     format.filter(::isProgressive).maxByOrNull { displayHeight(it) * 1_000_000L + bitrate(it) }
 
-private fun bestProgressiveWatchable(formats: List<VideoFormat>): VideoFormat? {
+private fun bestProgressiveWatchable(formats: List<MediaFormat>): MediaFormat? {
     val candidates = formats.filter {
         isProgressive(it) && !it.url.isNullOrBlank() &&
             (it.ext ?: "mp4") in PLAYABLE_EXTENSIONS
     }
     if (candidates.isEmpty()) return null
     val sorted = candidates.sortedWith(
-        compareBy<VideoFormat> { displayHeight(it) }.thenByDescending { it.ext == "mp4" }
+        compareBy<MediaFormat> { displayHeight(it) }.thenByDescending { it.ext == "mp4" }
     )
     return sorted.firstOrNull { displayHeight(it) >= 360 } ?: sorted.last()
 }
 
 /** Platform-specific headers, mirroring what the desktop app sends. */
-internal fun streamHeaders(format: VideoFormat, info: VideoInfo): Map<String, String> {
+internal fun streamHeaders(format: MediaFormat, info: MediaInfo): Map<String, String> {
     val source = LinkedHashMap<String, String>()
-    info.httpHeaders?.forEach { (key, value) -> source[key.lowercase(Locale.US)] = value }
-    format.httpHeaders?.forEach { (key, value) -> source[key.lowercase(Locale.US)] = value }
+    info.httpHeaders.forEach { (key, value) -> source[key.lowercase(Locale.US)] = value }
+    format.httpHeaders.forEach { (key, value) -> source[key.lowercase(Locale.US)] = value }
+    return platformHeaders(source, platformOf(info))
+}
 
-    val platform = platformOf(info)
+/** Headers for an image fetched straight from the CDN. */
+internal fun imageHeaders(entry: MediaInfo, info: MediaInfo): Map<String, String> {
+    val source = LinkedHashMap<String, String>()
+    info.httpHeaders.forEach { (key, value) -> source[key.lowercase(Locale.US)] = value }
+    entry.httpHeaders.forEach { (key, value) -> source[key.lowercase(Locale.US)] = value }
+    return platformHeaders(source, platformOf(entry) ?: platformOf(info))
+}
+
+private fun platformHeaders(
+    source: Map<String, String>,
+    platform: String?,
+): Map<String, String> {
     val origin = PLATFORM_ORIGINS[platform]
     val merged = LinkedHashMap<String, String>()
     merged["User-Agent"] = source["user-agent"] ?: DEFAULT_USER_AGENT
@@ -302,7 +341,7 @@ internal fun streamHeaders(format: VideoFormat, info: VideoInfo): Map<String, St
     return merged
 }
 
-private fun platformOf(info: VideoInfo): String? {
+private fun platformOf(info: MediaInfo): String? {
     val extractor = info.extractorKey ?: info.extractor
     val haystack = listOfNotNull(extractor, info.webpageUrl).joinToString(" ").lowercase(Locale.US)
     return when {
@@ -320,7 +359,7 @@ private fun platformOf(info: VideoInfo): String? {
  * extractor's own list, which often points at `.webp`. [CoverArt] falls back to
  * the remaining candidates when one 404s.
  */
-internal fun coverCandidates(info: VideoInfo): List<String> {
+internal fun coverCandidates(info: MediaInfo): List<String> {
     val urls = LinkedHashSet<String>()
     val id = info.id.orEmpty()
     if (platformOf(info) == "youtube" && id.isNotBlank()) {
@@ -328,8 +367,8 @@ internal fun coverCandidates(info: VideoInfo): List<String> {
         urls += "https://i.ytimg.com/vi/$id/sddefault.jpg"
         urls += "https://i.ytimg.com/vi/$id/hqdefault.jpg"
     }
-    info.thumbnails.orEmpty().forEach { thumbnail ->
-        thumbnail.url?.takeIf { it.isNotBlank() }?.let(urls::add)
+    info.thumbnails.forEach { thumbnail ->
+        thumbnail.url.takeIf { it.isNotBlank() }?.let(urls::add)
     }
     info.thumbnail?.takeIf { it.isNotBlank() }?.let(urls::add)
     return urls.toList()
@@ -340,8 +379,8 @@ internal fun coverCandidates(info: VideoInfo): List<String> {
  * handle the stream (manifests, missing URLs, unknown sizes).
  */
 private fun downloadSource(
-    format: VideoFormat,
-    info: VideoInfo,
+    format: MediaFormat,
+    info: MediaInfo,
     duration: Int,
 ): DownloadSource? {
     val url = format.url
@@ -372,18 +411,20 @@ private fun sizeLabel(bytes: Long): String? =
     humanSize(bytes).takeIf { it.isNotEmpty() }?.let { "~$it" }
 
 /** Turn a raw yt-dlp payload into the small model the UI renders. */
-fun buildSummary(info: VideoInfo): MediaSummary {
-    val formats = info.formats.orEmpty().toList()
-    val duration = info.duration
+fun buildSummary(info: MediaInfo, maxHeight: Int = 4320): MediaSummary {
+    val effective = primaryInfo(info)
+    val formats = effective.formats
+    val duration = effective.duration
 
     val usableVideo = formats.filter {
-        isUsable(it) && !isMissing(it.vcodec) && displayHeight(it) > 0
+        isUsable(it) && !isMissing(it.vcodec) && displayHeight(it) in 1..maxHeight
     }
     val audioOnly = bestAudioOnly(formats)
     val progressive = bestProgressive(formats)
 
-    val videoChoices = buildVideoChoices(info, formats, usableVideo, duration)
-    val audioChoices = buildAudioChoices(info, formats, audioOnly, progressive, duration)
+    val videoChoices = buildVideoChoices(effective, formats, usableVideo, duration)
+    val audioChoices = buildAudioChoices(effective, formats, audioOnly, progressive, duration)
+    val images = buildImageChoices(info)
 
     val recommendedIndex = videoChoices.indexOfFirst { it.recommended }
     val orderedVideo = if (recommendedIndex > 0) {
@@ -397,35 +438,80 @@ fun buildSummary(info: VideoInfo): MediaSummary {
     val preview = previewFormat?.let {
         PreviewSource(
             url = it.url!!,
-            headers = streamHeaders(it, info),
+            headers = streamHeaders(it, effective),
             label = "${displayHeight(it)}p ${(it.ext ?: "mp4").uppercase(Locale.US)}",
         )
     }
 
+    val isImagePost = formats.isEmpty() && images.isNotEmpty()
     val metaBits = buildList {
         val durationText = durationLabel(duration)
         if (durationText.isNotEmpty()) add(durationText)
-        val platform = info.extractor?.replaceFirstChar { char -> char.uppercase() }
+        val platform = effective.extractor?.replaceFirstChar { char -> char.uppercase() }
         if (!platform.isNullOrBlank()) add(platform)
+        if (images.size > 1) add("${images.size} images")
         usableVideo.map(::displayHeight).maxOrNull()?.let { add("up to ${it}p") }
     }
 
     return MediaSummary(
-        title = info.title ?: info.fulltitle ?: "Untitled",
-        uploader = info.uploader ?: info.extractor ?: "",
+        title = displayTitle(info, effective, isImagePost),
+        uploader = effective.uploader ?: effective.extractor ?: "",
         durationLabel = metaBits.joinToString(" · "),
-        thumbnail = info.thumbnail ?: info.thumbnails?.lastOrNull()?.url,
-        webpageUrl = info.webpageUrl ?: "",
+        thumbnail = effective.thumbnail ?: effective.thumbnails.lastOrNull()?.url,
+        webpageUrl = effective.webpageUrl ?: "",
         preview = preview,
         choices = orderedVideo + audioChoices,
-        coverCandidates = coverCandidates(info),
+        coverCandidates = coverCandidates(effective),
+        images = images,
+        isImagePost = isImagePost,
     )
 }
 
+/**
+ * Primary video entry plus the carousel's shared metadata.
+ *
+ * A carousel is a yt-dlp playlist whose entries are the slides. The desktop
+ * app merges the first playable entry over the playlist object; the same merge
+ * here keeps formats, cookies and the page URL together.
+ */
+private fun primaryInfo(info: MediaInfo): MediaInfo {
+    val entries = info.allEntries
+    val primary = entries.firstOrNull { it.formats.isNotEmpty() } ?: entries.first()
+    return primary.copy(
+        id = primary.id ?: info.id,
+        title = primary.title ?: info.title,
+        fulltitle = primary.fulltitle ?: info.fulltitle,
+        uploader = primary.uploader ?: info.uploader,
+        duration = if (primary.duration > 0) primary.duration else info.duration,
+        description = primary.description ?: info.description,
+        thumbnail = primary.thumbnail ?: info.thumbnail,
+        thumbnails = primary.thumbnails.ifEmpty { info.thumbnails },
+        extractor = primary.extractor ?: info.extractor,
+        extractorKey = primary.extractorKey ?: info.extractorKey,
+        webpageUrl = primary.webpageUrl ?: info.webpageUrl,
+        httpHeaders = if (primary.httpHeaders.isNotEmpty()) {
+            primary.httpHeaders
+        } else {
+            info.httpHeaders
+        },
+    )
+}
+
+/** yt-dlp labels every Instagram post "Video by …", including photo posts. */
+private fun displayTitle(info: MediaInfo, effective: MediaInfo, isImagePost: Boolean): String {
+    val raw = effective.title ?: info.title ?: info.fulltitle ?: "Untitled"
+    if (!isImagePost || effective.platform() != "instagram") return raw
+    if (raw.startsWith("Video by ", ignoreCase = true)) {
+        val prefix = if (info.allEntries.size > 1) "Post by " else "Photo by "
+        return prefix + raw.substring("Video by ".length)
+    }
+    return raw
+}
+
 private fun buildVideoChoices(
-    info: VideoInfo,
-    formats: List<VideoFormat>,
-    usableVideo: List<VideoFormat>,
+    info: MediaInfo,
+    formats: List<MediaFormat>,
+    usableVideo: List<MediaFormat>,
     duration: Int,
 ): List<FormatChoice> {
     val choices = mutableListOf<FormatChoice>()
@@ -435,7 +521,7 @@ private fun buildVideoChoices(
         val group = usableVideo.filter { displayHeight(it) == height }
         val vertical = group.any(::isVertical)
 
-        val byFamily = LinkedHashMap<String, VideoFormat>()
+        val byFamily = LinkedHashMap<String, MediaFormat>()
         for (format in group) {
             if (!isMissing(format.acodec)) continue
             val family = codecFamily(format.vcodec)
@@ -537,10 +623,10 @@ private val AUDIO_PROFILES = listOf(
 )
 
 private fun buildAudioChoices(
-    info: VideoInfo,
-    formats: List<VideoFormat>,
-    audioOnly: VideoFormat?,
-    progressive: VideoFormat?,
+    info: MediaInfo,
+    formats: List<MediaFormat>,
+    audioOnly: MediaFormat?,
+    progressive: MediaFormat?,
     duration: Int,
 ): List<FormatChoice> {
     // Instagram/Facebook often have no audio-only stream, so conversion takes
@@ -590,4 +676,108 @@ private fun buildAudioChoices(
     }
 
     return choices
+}
+
+// --------------------------------------------------------------------------- //
+// Images and carousel slides
+// --------------------------------------------------------------------------- //
+
+private val IMAGE_SUFFIXES = listOf(".jpg", ".jpeg", ".png", ".webp")
+
+/**
+ * Downloadable photos, mirroring the desktop Images tab.
+ *
+ * Instagram carousels keep every slide (photos and videos) in `entries`, while
+ * a video link exposes its best thumbnail as a single "Cover image" — the same
+ * picture used for audio artwork.
+ */
+internal fun buildImageChoices(info: MediaInfo): List<ImageChoice> {
+    val entries = info.allEntries
+    val totalEntries = entries.size
+    val options = mutableListOf<ImageChoice>()
+    val seen = HashSet<String>()
+
+    for (entry in entries) {
+        val image = bestImage(entry) ?: continue
+        val key = imageKey(image.url)
+        if (key.isBlank() || !seen.add(key)) continue
+
+        val ext = imageExtension(image.url)
+        val cover = entry.formats.isNotEmpty() ||
+            (totalEntries == 1 && info.formats.isNotEmpty())
+        val index = options.size
+        val label = when {
+            cover -> "Cover image"
+            totalEntries > 1 -> "Image ${index + 1}"
+            else -> "Photo"
+        }
+        val quality = when {
+            cover -> "Cover"
+            totalEntries > 1 -> "Photo ${index + 1} of $totalEntries"
+            else -> "Photo"
+        }
+        val dimensions = if (image.width > 0 && image.height > 0) {
+            "${image.width}×${image.height}"
+        } else {
+            ""
+        }
+        val detail = if (dimensions.isNotEmpty()) {
+            "$dimensions ${ext.uppercase(Locale.US)}"
+        } else {
+            "${ext.uppercase(Locale.US)} image"
+        }
+
+        options += ImageChoice(
+            index = index,
+            label = label,
+            quality = quality,
+            detail = detail,
+            url = image.url,
+            headers = imageHeaders(entry, info),
+            ext = ext,
+            mime = imageMediaType(ext),
+            width = image.width,
+            height = image.height,
+            sizeLabel = dimensions.ifEmpty { "Original size" },
+            cover = cover,
+        )
+    }
+    return options
+}
+
+/** Largest thumbnail; JPEG wins ties and the last unsized candidate is best. */
+private fun bestImage(info: MediaInfo): MediaThumbnail? {
+    val thumbnails = info.thumbnails.ifEmpty {
+        listOfNotNull(info.thumbnail?.takeIf { it.isNotBlank() }?.let { MediaThumbnail(it) })
+    }
+    if (thumbnails.isEmpty()) return null
+    return thumbnails.withIndex().maxWithOrNull(
+        compareBy(
+            { it.value.width.toLong() * it.value.height },
+            { if (isJpegUrl(it.value.url)) 1 else 0 },
+            { it.index },
+        )
+    )?.value
+}
+
+private fun imageExtension(url: String): String {
+    val path = url.substringBefore('?').lowercase(Locale.US)
+    for (suffix in IMAGE_SUFFIXES) {
+        if (path.endsWith(suffix)) return if (suffix == ".jpeg") "jpg" else suffix.drop(1)
+    }
+    return "jpg"
+}
+
+private fun imageMediaType(ext: String): String = when (ext) {
+    "png" -> "image/png"
+    "webp" -> "image/webp"
+    else -> "image/jpeg"
+}
+
+private fun imageKey(url: String): String =
+    url.substringBefore('?').substringAfterLast('/').lowercase(Locale.US)
+
+private fun isJpegUrl(url: String): Boolean {
+    val path = url.substringBefore('?').lowercase(Locale.US)
+    return path.endsWith(".jpg") || path.endsWith(".jpeg")
 }

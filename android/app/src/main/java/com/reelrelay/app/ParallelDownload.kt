@@ -19,6 +19,7 @@ object ParallelDownload {
         title: String,
         choice: FormatChoice,
         workDir: File,
+        settings: DownloadSettings = DownloadSettings(),
         onProgress: (Float, Long, String) -> Unit,
     ): File? {
         val video = choice.video
@@ -27,7 +28,12 @@ object ParallelDownload {
         if (choice.mergeTo != null && (video == null || audio == null)) return null
 
         val base = sanitizeFileName(title)
-        val downloader = SegmentDownloader()
+        val downloader = SegmentDownloader(
+            connections = settings.connections,
+            segmentBytes = 0L,
+            minSegmentBytes = settings.segmentMinMb * 1024L * 1024L,
+            maxSegmentBytes = settings.segmentMaxMb * 1024L * 1024L,
+        )
 
         // Audio-only (or audio-from-progressive-video) source.
         if (video == null && audio != null) {
@@ -40,13 +46,13 @@ object ParallelDownload {
             // accelerated and yt-dlp paths produce identical metadata.
             if (choice.extractAudioFormat == null) {
                 val target = File(workDir, "$base.${audio.extensionOr("m4a")}")
-                downloadStream(downloader, audio, target, onProgress, sourceLabel, 0f, 99f)
+                downloadStream(downloader, audio, target, onProgress, sourceLabel, 0f, 99f, settings)
                 onProgress(100f, 0L, "Saved ${target.name}")
                 return target
             }
 
             val source = File(workDir, "$base.source.${audio.extensionOr("m4a")}")
-            downloadStream(downloader, audio, source, onProgress, sourceLabel, 0f, 90f)
+            downloadStream(downloader, audio, source, onProgress, sourceLabel, 0f, 90f, settings)
             try {
                 val target = File(workDir, "$base.$targetFormat")
                 onProgress(91f, 0L, "Converting to ${targetFormat.uppercase(Locale.US)}…")
@@ -80,6 +86,7 @@ object ParallelDownload {
             "video",
             0f,
             if (audio == null) 99f else 84f,
+            settings,
         )
         if (audio == null) {
             onProgress(100f, 0L, "Saved ${videoFile.name}")
@@ -87,7 +94,7 @@ object ParallelDownload {
         }
 
         val audioFile = File(workDir, "$base.audio.${audio.extensionOr("m4a")}")
-        downloadStream(downloader, audio, audioFile, onProgress, "audio", 84f, 96f)
+        downloadStream(downloader, audio, audioFile, onProgress, "audio", 84f, 96f, settings)
 
         val container = choice.mergeTo ?: "mp4"
         val merged = File(workDir, "$base.$container")
@@ -110,6 +117,7 @@ object ParallelDownload {
         label: String,
         fromPercent: Float,
         toPercent: Float,
+        settings: DownloadSettings,
     ) {
         val started = System.currentTimeMillis()
         var lastPercent = fromPercent
@@ -128,7 +136,7 @@ object ParallelDownload {
             val eta = if (speed > 0.0 && total > done) ((total - done) / speed).toLong() else 0L
             val detail = buildString {
                 append("Downloading ").append(label)
-                append(" · ").append(SegmentDownloader.DEFAULT_CONNECTIONS).append(" connections")
+                append(" · ").append(settings.connections).append(" connections")
                 val rate = formatSpeed(speed)
                 if (rate.isNotEmpty()) append(" · ").append(rate)
             }

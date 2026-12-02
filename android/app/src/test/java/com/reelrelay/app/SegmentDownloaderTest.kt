@@ -79,6 +79,33 @@ class SegmentDownloaderTest {
     }
 
     @Test
+    fun `adaptive segment size follows the two to ten mib window`() {
+        val mib = 1024L * 1024L
+
+        assertEquals(2 * mib, SegmentDownloader.adaptiveSegmentBytes(0L, 12))
+        assertEquals(2 * mib, SegmentDownloader.adaptiveSegmentBytes(2 * mib, 12))
+        assertEquals(2 * mib, SegmentDownloader.adaptiveSegmentBytes(100 * mib, 12))
+        assertEquals(4 * mib, SegmentDownloader.adaptiveSegmentBytes(200 * mib, 12))
+        assertEquals(10 * mib, SegmentDownloader.adaptiveSegmentBytes(2049 * mib, 12))
+        assertEquals(3 * mib, SegmentDownloader.adaptiveSegmentBytes(50 * mib, 4, 1 * mib, 4 * mib))
+    }
+
+    @Test
+    fun `settings clamp the segment window and height`() {
+        val clean = DownloadSettings(
+            maxHeight = 9000,
+            connections = 99,
+            segmentMinMb = 8,
+            segmentMaxMb = 2,
+        ).sanitized()
+
+        assertEquals(4320, clean.maxHeight)
+        assertEquals(32, clean.connections)
+        assertEquals(8, clean.segmentMinMb)
+        assertEquals(8, clean.segmentMaxMb)
+    }
+
+    @Test
     fun `file names are safe for MediaStore`() {
         assertEquals("A_B_C", sanitizeFileName("A/B\\C"))
         assertEquals("ReelRelay", sanitizeFileName("   "))

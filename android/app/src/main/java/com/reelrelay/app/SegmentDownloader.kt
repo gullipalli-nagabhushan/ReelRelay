@@ -37,7 +37,10 @@ class ParallelUnavailable(message: String) : Exception(message)
 class SegmentDownloader(
     private val client: OkHttpClient = defaultClient(),
     private val connections: Int = DEFAULT_CONNECTIONS,
-    private val segmentBytes: Long = DEFAULT_SEGMENT_BYTES,
+    /** Fixed segment size in bytes, or `0` to size segments from the stream. */
+    private val segmentBytes: Long = 0L,
+    private val minSegmentBytes: Long = MIN_SEGMENT_BYTES,
+    private val maxSegmentBytes: Long = MAX_SEGMENT_BYTES,
 ) {
 
     suspend fun download(
@@ -51,8 +54,13 @@ class SegmentDownloader(
         if (total < MIN_PARALLEL_BYTES) {
             throw ParallelUnavailable("Stream is too small to split")
         }
+        val segment = if (segmentBytes > 0L) {
+            segmentBytes
+        } else {
+            adaptiveSegmentBytes(total, connections, minSegmentBytes, maxSegmentBytes)
+        }
 
-        val segmentCount = ((total + segmentBytes - 1) / segmentBytes).toInt()
+        val segmentCount = ((total + segment - 1) / segment).toInt()
         val workers = min(connections, segmentCount).coerceAtLeast(1)
         val next = AtomicLong(0)
         val downloaded = AtomicLong(0)
@@ -80,6 +88,7 @@ class SegmentDownloader(
                                 fetchSegment(
                                     index = index.toInt(),
                                     segmentCount = segmentCount,
+                                    segmentBytes = segment,
                                     total = total,
                                     url = url,
                                     headers = headers,
@@ -130,6 +139,7 @@ class SegmentDownloader(
     private suspend fun fetchSegment(
         index: Int,
         segmentCount: Int,
+        segmentBytes: Long,
         total: Long,
         url: String,
         headers: Map<String, String>,
@@ -211,7 +221,35 @@ class SegmentDownloader(
     companion object {
         const val DEFAULT_CONNECTIONS = 12
         const val DEFAULT_SEGMENT_BYTES = 4L * 1024 * 1024
+        const val MIN_SEGMENT_BYTES = 2L * 1024 * 1024
+        const val MAX_SEGMENT_BYTES = 10L * 1024 * 1024
 
+        /**
+         * Segment size in bytes for [total] with [connections] workers.
+         *
+         * Mirrors the desktop accelerator: aim for about four segments per
+         * connection, clamped to a 2–10 MiB window and rounded down to a whole
+         * MiB. Small files keep one 2 MiB segment; huge 8K streams stop at
+         * 10 MiB so a worker still finishes a segment quickly.
+         */
+        fun adaptiveSegmentBytes(
+            total: Long,
+            connections: Int,
+            minBytes: Long = MIN_SEGMENT_BYTES,
+            maxBytes: Long = MAX_SEGMENT_BYTES,
+        ): Long {
+            val floor = minBytes.coerceAtLeast(1L)
+            val ceiling = maxBytes.coerceAtLeast(floor)
+            if (total <= 0L) return floor
+            val workers = connections.coerceAtLeast(1).toLong()
+            val target = total / (workers * TARGET_SEGMENTS_PER_CONNECTION)
+            val clamped = target.coerceIn(floor, ceiling)
+            val mib = 1024L * 1024L
+            val rounded = if (floor >= mib) (clamped / mib) * mib else clamped
+            return rounded.coerceIn(floor, ceiling)
+        }
+
+        private const val TARGET_SEGMENTS_PER_CONNECTION = 4
         private const val MIN_PARALLEL_BYTES = 2L * 1024 * 1024
         private const val RETRIES = 3
         private const val BUFFER_BYTES = 64 * 1024

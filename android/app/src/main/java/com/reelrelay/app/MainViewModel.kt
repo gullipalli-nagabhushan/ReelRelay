@@ -103,17 +103,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun loadVideo(url: String, cookies: String?) {
+        val maxHeight = SettingsStore.load(app).maxHeight
         val info = withContext(Dispatchers.IO) {
-            if (cookies == null) {
-                YoutubeDL.getInstance().getInfo(url)
-            } else {
-                val request = YoutubeDLRequest(url).apply {
-                    addOption("--cookies", cookies)
-                }
-                YoutubeDL.getInstance().getInfo(request)
-            }
+            repository.extractInfo(url, cookies)
         }
-        val summary = buildSummary(info)
+        val summary = buildSummary(info, maxHeight)
         _state.update {
             it.copy(
                 loadingInfo = false,
@@ -121,7 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 choices = summary.choices,
                 playlist = null,
                 selectedIndex = 0,
-                error = if (summary.choices.isEmpty()) {
+                error = if (summary.choices.isEmpty() && summary.images.isEmpty()) {
                     "No downloadable formats were found for this link."
                 } else {
                     null
@@ -138,8 +132,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         // One short extract tells us which heights the playlist really offers.
-        val sample = withContext(Dispatchers.IO) { readPlaylistSample(listing, cookies) }
-        val summary = buildPlaylistSummary(listing, sample)
+        val maxHeight = SettingsStore.load(app).maxHeight
+        val sample = withContext(Dispatchers.IO) {
+            readPlaylistSample(listing, cookies, maxHeight)
+        }
+        val summary = buildPlaylistSummary(listing, sample, maxHeight)
         _state.update {
             it.copy(
                 loadingInfo = false,
@@ -156,19 +153,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun readPlaylistSample(
         listing: PlaylistListing,
         cookies: String?,
+        maxHeight: Int,
     ): MediaSummary? {
         for (entry in listing.entries.take(3)) {
             currentCoroutineContext().ensureActive()
             val summary = runCatching {
-                val info = if (cookies == null) {
-                    YoutubeDL.getInstance().getInfo(entry.url)
-                } else {
-                    val request = YoutubeDLRequest(entry.url).apply {
-                        addOption("--cookies", cookies)
-                    }
-                    YoutubeDL.getInstance().getInfo(request)
-                }
-                buildSummary(info)
+                val info = repository.extractInfo(entry.url, cookies)
+                buildSummary(info, maxHeight)
             }.getOrNull()
             if (summary != null && summary.choices.any { it.height > 0 }) return summary
         }
@@ -217,6 +208,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(error = null, status = "") }
     }
 
+    /** Reflects a session captured by the in-app login screen. */
+    fun refreshSession() {
+        _state.update { it.copy(cookiesLoaded = CookieStore.hasCookies(app)) }
+    }
+
     fun startDownload() {
         val snapshot = _state.value
         val info = snapshot.info ?: return
@@ -226,6 +222,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val processId = "reelrelay-${System.currentTimeMillis()}"
         currentProcessId = processId
+        val settings = SettingsStore.load(app)
         downloadJob = viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -242,9 +239,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val playlist = snapshot.playlist
                 if (playlist != null) {
-                    downloadPlaylist(playlist, choice, processId)
+                    downloadPlaylist(playlist, choice, processId, settings)
                 } else {
-                    downloadSingle(url, info.title, choice, processId, info.audioMeta())
+                    downloadSingle(url, info.title, choice, processId, info.audioMeta(), settings)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -264,12 +261,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Downloads one photo from the Images list.
+     *
+     * The same progress/status state as a video download drives the pinned bar,
+     * so the Images card does not need its own progress widget. Carousel slides
+     * are numbered to keep the original order in the Downloads folder.
+     */
+    fun downloadImage(image: ImageChoice) {
+        val snapshot = _state.value
+        val info = snapshot.info ?: return
+        if (snapshot.downloading) return
+
+        val processId = "reelrelay-image-${System.currentTimeMillis()}"
+        currentProcessId = processId
+        downloadJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    downloading = true,
+                    progress = 0,
+                    indeterminate = false,
+                    status = "Downloading ${image.label}…",
+                    error = null,
+                    savedName = null,
+                )
+            }
+            var produced: File? = null
+            try {
+                val base = sanitizeFileName(info.title)
+                val fileName = if (info.images.size > 1) {
+                    "$base ${image.index + 1}.${image.ext}"
+                } else {
+                    "$base.${image.ext}"
+                }
+                var lastPercent = -1
+                var lastStatusAt = 0L
+                val file = withContext(Dispatchers.IO) {
+                    repository.downloadImage(image, fileName, processId) { p, _, line ->
+                        val percent = p.coerceIn(0f, 100f).toInt()
+                        val now = System.currentTimeMillis()
+                        if (percent == lastPercent && now - lastStatusAt < 400L) {
+                            return@downloadImage
+                        }
+                        lastPercent = percent
+                        lastStatusAt = now
+                        _state.update {
+                            it.copy(
+                                progress = percent,
+                                indeterminate = false,
+                                status = line.ifBlank { "Downloading ${image.label}…" },
+                            )
+                        }
+                    }
+                }
+                produced = file
+                _state.update {
+                    it.copy(
+                        progress = 99,
+                        indeterminate = false,
+                        status = "Saving to Downloads/ReelRelay…",
+                    )
+                }
+                val uri = withContext(Dispatchers.IO) { MediaPublisher.publish(app, file) }
+                val location = uri?.let { MediaPublisher.locationOf(app, it) }
+                _state.update {
+                    it.copy(
+                        downloading = false,
+                        progress = 100,
+                        indeterminate = false,
+                        status = if (uri != null) {
+                            "Saved · ${location ?: "Downloads/ReelRelay"}"
+                        } else {
+                            "The image could not be saved."
+                        },
+                        savedName = if (uri != null) file.name else null,
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                _state.update {
+                    it.copy(
+                        downloading = false,
+                        indeterminate = false,
+                        status = "",
+                        error = friendlyError(t.message, CookieStore.hasCookies(app))
+                            ?: "The image download failed.",
+                    )
+                }
+            } finally {
+                produced?.parentFile?.deleteRecursively()
+                currentProcessId = null
+            }
+        }
+    }
+
     private suspend fun downloadSingle(
         url: String,
         title: String,
         choice: FormatChoice,
         processId: String,
         meta: AudioMeta?,
+        settings: DownloadSettings,
     ) {
         var produced: File? = null
         var lastPercent = -1
@@ -277,7 +370,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val cookies = cookiesPath()
             val file = withContext(Dispatchers.IO) {
-                repository.download(url, title, choice, processId, cookies, meta) { progress, eta, line ->
+                repository.download(url, title, choice, processId, cookies, meta, settings) { progress, eta, line ->
                     // Segment workers report every few kilobytes; rendering a
                     // whole screen for each one is what made the UI stutter.
                     val percent = progress.coerceIn(0f, 100f).toInt()
@@ -331,6 +424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         listing: PlaylistListing,
         choice: FormatChoice,
         processId: String,
+        settings: DownloadSettings,
     ) {
         val total = listing.entries.size
         val cookies = cookiesPath()
@@ -368,6 +462,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "$processId-$index",
                         cookies,
                         meta,
+                        settings,
                     ) { p, _, _ ->
                         val percent = p.coerceIn(0f, 100f).toInt()
                         val now = System.currentTimeMillis()

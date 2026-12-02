@@ -35,6 +35,7 @@ class DownloadRepository(private val context: Context) {
         processId: String,
         cookiesPath: String? = null,
         meta: AudioMeta? = null,
+        settings: DownloadSettings = DownloadSettings(),
         onProgress: (Float, Long, String) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val workDir = File(context.cacheDir, "reelrelay-$processId")
@@ -45,13 +46,24 @@ class DownloadRepository(private val context: Context) {
         // even when the accelerated attempt fails and yt-dlp takes over.
         val progress = ProgressSink(onProgress)
         try {
-            val accelerated = try {
-                ParallelDownload.download(context, title, choice, workDir, progress::report)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (t: Throwable) {
-                Log.i(TAG, "Parallel download unavailable, falling back to yt-dlp", t)
+            val accelerated = if (!settings.parallelDownloads) {
                 null
+            } else {
+                try {
+                    ParallelDownload.download(
+                        context,
+                        title,
+                        choice,
+                        workDir,
+                        settings,
+                        progress::report,
+                    )
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (t: Throwable) {
+                    Log.i(TAG, "Parallel download unavailable, falling back to yt-dlp", t)
+                    null
+                }
             }
             if (accelerated != null && accelerated.isFile && accelerated.length() > 0L) {
                 // Tags and artwork are always added here, never by the path that
@@ -99,6 +111,55 @@ class DownloadRepository(private val context: Context) {
         // entries failed; the listing is still useful.
         val response = YoutubeDL.getInstance().execute(request, "")
         parsePlaylist(response.out, url)
+    }
+
+    /**
+     * Reads yt-dlp's raw JSON so carousels and thumbnail dimensions survive.
+     *
+     * `--ignore-no-formats-error` is what lets an Instagram photo post finish
+     * extraction: without it yt-dlp treats "no video formats" as a failure even
+     * though the image URLs are present.
+     */
+    suspend fun extractInfo(
+        url: String,
+        cookiesPath: String?,
+        processId: String = "",
+    ): MediaInfo = withContext(Dispatchers.IO) {
+        val request = YoutubeDLRequest(url).apply {
+            addOption("--dump-single-json")
+            addOption("--no-warnings")
+            addOption("--ignore-no-formats-error")
+            if (!cookiesPath.isNullOrBlank()) addOption("--cookies", cookiesPath)
+        }
+        val response = YoutubeDL.getInstance().execute(request, processId)
+        parseMediaInfo(response.out)
+            ?: throw IllegalStateException("This link did not return any media information.")
+    }
+
+    /** Saves one photo and returns the private file to publish. */
+    suspend fun downloadImage(
+        image: ImageChoice,
+        fileName: String,
+        processId: String,
+        onProgress: (Float, Long, String) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val workDir = File(context.cacheDir, "reelrelay-$processId")
+        if (!workDir.exists() && !workDir.mkdirs()) {
+            throw IllegalStateException("Could not create a temporary download folder.")
+        }
+        try {
+            ImageDownloader.download(image, File(workDir, fileName)) { done, total ->
+                val percent = if (total > 0L) {
+                    (done * 100 / total).toInt().coerceIn(0, 99)
+                } else {
+                    0
+                }
+                onProgress(percent.toFloat(), 0L, "Downloading ${image.label}…")
+            }
+        } catch (t: Throwable) {
+            workDir.deleteRecursively()
+            throw t
+        }
     }
 
     /** Original single-connection path, kept as the universal fallback. */
@@ -362,6 +423,10 @@ object MediaPublisher {
         "flac" -> "audio/flac"
         "wav" -> "audio/wav"
         "opus", "ogg" -> "audio/ogg"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
         else -> "application/octet-stream"
     }
 

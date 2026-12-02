@@ -561,17 +561,28 @@ extraction, merging and audio conversion all run on the phone.
 - Paste a link or share one from the YouTube, Instagram or Facebook app.
 - The app shows the thumbnail, title, duration and an inline ExoPlayer preview
   of the smallest progressive stream.
-- The format picker mirrors the desktop catalogue: the same heights, up to three
-  codec families per height (H.264, H.265, AV1, VP9), fps/HDR/Portrait badges,
-  estimated sizes, a starred suggestion, and the five audio profiles (MP3 320,
-  MP3 192, M4A 256, FLAC, WAV). Instagram/Facebook, which usually expose a
-  single progressive file, get their audio extracted from that file.
+- The format picker mirrors the desktop catalogue: the same heights (up to 8K),
+  up to three codec families per height (H.264, H.265, AV1, VP9), fps/HDR/Portrait
+  badges, estimated sizes, a starred suggestion, and the five audio profiles
+  (MP3 320, MP3 192, M4A 256, FLAC, WAV). Instagram/Facebook, which usually
+  expose a single progressive file, get their audio extracted from that file.
+- Instagram photo posts and carousels work too. An **Images** card lists every
+  carousel slide at its original resolution with a download button, numbers
+  carousel filenames so the order survives, and offers a **Cover image** for a
+  normal video link. Image-only posts no longer fail with "no downloadable
+  formats"; extraction reads yt-dlp's raw JSON so carousel entries and the
+  original thumbnail size are preserved.
 - Instagram and Facebook frequently require a logged-in session for private
-  Reels and Videos. Import a `cookies.txt` exported from a logged-in browser
-  (for example with the *Get cookies.txt* extension); the app keeps it in
-  private storage and passes it to yt-dlp for both extraction and download.
-  Failures caused by login requirements, rate limits or region locks are
-  explained in plain language instead of a raw yt-dlp traceback.
+  Reels, carousels and Videos. Sign in on the **Settings** screen and the app
+  captures the resulting cookies from an in-app WebView, keeping them in
+  private storage for both extraction and download. You can still import an
+  external `cookies.txt` instead. Failures caused by login requirements, rate
+  limits or region locks are explained in plain language instead of a raw
+  yt-dlp traceback.
+- A **Settings** screen mirrors the desktop environment as dropdowns: maximum
+  video height, parallel downloads on/off, connections per file and the adaptive
+  segment bounds. The optional Groq API key is encrypted with the Android
+  Keystore and never leaves the phone.
 - Paste a YouTube playlist link (including `watch?v=…&list=…`) to queue it. The
   first few entries are probed to offer the heights the playlist really has,
   then one video quality or audio profile is applied to every entry. Files
@@ -583,9 +594,12 @@ extraction, merging and audio conversion all run on the phone.
   the video thumbnail as embedded cover art (WAV keeps the tags but has no cover
   block). Cover embedding is best-effort — if the artwork cannot be decoded the
   audio is still written with its tags.
-- High-resolution tracks are fetched over 12 parallel `Range` connections, the
-  same trick the desktop app uses, then remuxed on the phone by the bundled
-  ffmpeg. If a stream cannot be split, yt-dlp handles it automatically.
+- High-resolution tracks are fetched over parallel `Range` connections, the same
+  trick the desktop app uses, then remuxed on the phone by the bundled ffmpeg.
+  Segments are sized from the file size — about four per connection, clamped
+  between the configured 2 MiB and 10 MiB bounds — so an 8K stream does not
+  spend all its time on request setup. If a stream cannot be split, yt-dlp
+  handles it automatically.
 - One monotonic progress bar spans the whole job: parallel segments, yt-dlp
   fallback, separate video and audio tracks, cover embedding and the final
   save. It never walks backwards or fills once per track, and the screen stays

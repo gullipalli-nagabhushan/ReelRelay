@@ -212,7 +212,11 @@ private fun clock(seconds: Int): String {
  * playlist actually offers; when that probe fails the fixed ladder keeps the
  * feature usable.
  */
-fun buildPlaylistSummary(listing: PlaylistListing, sample: MediaSummary?): MediaSummary {
+fun buildPlaylistSummary(
+    listing: PlaylistListing,
+    sample: MediaSummary?,
+    maxHeight: Int = 4320,
+): MediaSummary {
     val count = if (listing.truncated) {
         "${listing.entries.size} of ${listing.total} videos (first ${listing.entries.size})"
     } else {
@@ -225,21 +229,21 @@ fun buildPlaylistSummary(listing: PlaylistListing, sample: MediaSummary?): Media
         thumbnail = sample?.thumbnail,
         webpageUrl = listing.url,
         preview = null,
-        choices = buildPlaylistChoices(sample),
+        choices = buildPlaylistChoices(sample, maxHeight),
         coverCandidates = sample?.coverCandidates.orEmpty(),
     )
 }
 
-internal fun buildPlaylistChoices(sample: MediaSummary?): List<FormatChoice> {
+internal fun buildPlaylistChoices(sample: MediaSummary?, maxHeight: Int = 4320): List<FormatChoice> {
     val sampledHeights = sample?.choices.orEmpty()
         .filter { it.height > 0 }
         .map { it.height }
         .distinct()
         .sortedDescending()
     val heights = (sampledHeights.ifEmpty { PLAYLIST_HEIGHTS })
-        .filter { it in 144..4320 }
+        .filter { it in 144..maxHeight }
         .take(6)
-        .ifEmpty { PLAYLIST_HEIGHTS }
+        .ifEmpty { PLAYLIST_HEIGHTS.filter { it <= maxHeight } }
 
     val hasAudioOnly = sample?.choices.orEmpty().any { it.label.startsWith("Original audio") }
 

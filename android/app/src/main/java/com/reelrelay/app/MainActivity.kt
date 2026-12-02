@@ -33,6 +33,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.load
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.snackbar.Snackbar
 import com.reelrelay.app.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
@@ -49,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var lastError: String? = null
     private var lastDownloading = false
     private var lastInfo: MediaSummary? = null
+    private var lastImages: List<ImageChoice> = emptyList()
     private var lastProgress = -1
     private var lastPercentText = ""
     private var lastStatusText = ""
@@ -93,6 +96,9 @@ class MainActivity : AppCompatActivity() {
         binding.pasteButton.setOnClickListener { pasteLink() }
         binding.downloadButton.setOnClickListener { onDownloadClicked() }
         binding.cancelButton.setOnClickListener { viewModel.cancelDownload() }
+        binding.settingsButton.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
         binding.cookiesButton.setOnClickListener {
             openCookies.launch(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"))
         }
@@ -205,6 +211,7 @@ class MainActivity : AppCompatActivity() {
             binding.metaText.isVisible = info.durationLabel.isNotBlank()
             binding.thumbnail.load(info.thumbnail) {
                 crossfade(220)
+                info.images.firstOrNull()?.headers?.forEach { (key, value) -> addHeader(key, value) }
             }
 
             val playlist = state.playlist
@@ -226,6 +233,8 @@ class MainActivity : AppCompatActivity() {
             binding.playerView.isVisible = false
             binding.previewUnavailable.isVisible = false
         }
+
+        renderImages(info?.images.orEmpty(), state.downloading)
 
         updateChoices(state.choices, state.selectedIndex)
         binding.formatCard.isVisible = state.choices.isNotEmpty()
@@ -278,6 +287,52 @@ class MainActivity : AppCompatActivity() {
     /** Brings the quality list into view when a download starts. */
     private fun scrollToProgress() {
         binding.scroll.smoothScrollTo(0, binding.formatCard.top)
+    }
+
+    /**
+     * Renders the Images card: carousel slides or the video's cover image.
+     *
+     * Rows are rebuilt only when the count changes, so Coil keeps its cache
+     * while the download state toggles the buttons.
+     */
+    private fun renderImages(images: List<ImageChoice>, downloading: Boolean) {
+        binding.imagesCard.isVisible = images.isNotEmpty()
+        if (images.isEmpty()) {
+            binding.imagesList.removeAllViews()
+            lastImages = emptyList()
+            return
+        }
+        binding.imagesSummary.text = getString(
+            if (images.size == 1) R.string.images_summary else R.string.images_summary_plural,
+            images.size,
+        )
+        // Rebuild only when the actual photos change. The download state also
+        // re-renders, and a plain child-count check kept the old URLs when two
+        // links happened to expose the same number of images.
+        if (images != lastImages) {
+            lastImages = images
+            binding.imagesList.removeAllViews()
+            for (image in images) {
+                val row = layoutInflater.inflate(R.layout.item_image, binding.imagesList, false)
+                row.findViewById<TextView>(R.id.imageTitle).text = image.label
+                row.findViewById<TextView>(R.id.imageDetail).text = listOf(image.quality, image.detail)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                row.findViewById<ShapeableImageView>(R.id.imageThumb).load(image.url) {
+                    crossfade(180)
+                    image.headers.forEach { (key, value) -> addHeader(key, value) }
+                }
+                row.findViewById<MaterialButton>(R.id.imageDownload).setOnClickListener {
+                    viewModel.downloadImage(image)
+                }
+                binding.imagesList.addView(row)
+            }
+        }
+        for (index in 0 until binding.imagesList.childCount) {
+            val row = binding.imagesList.getChildAt(index)
+            row.findViewById<MaterialButton>(R.id.imageDownload).isEnabled = !downloading
+            row.alpha = if (downloading) 0.7f else 1f
+        }
     }
 
     private fun updateChoices(choices: List<FormatChoice>, selected: Int) {
@@ -363,6 +418,12 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         player?.pause()
         super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The Settings screen can add a session through the in-app login.
+        viewModel.refreshSession()
     }
 
     override fun onDestroy() {
