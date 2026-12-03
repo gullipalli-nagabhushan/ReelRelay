@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.11.1 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.11.2 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -207,13 +207,16 @@ flowchart LR
 
 ### Windows: one click
 
-1. Double-click `create-desktop-shortcut.bat`.
+1. Double-click `create-desktop-shortcut.bat`. It creates **ReelRelay** and
+   **Stop ReelRelay** icons on your desktop.
 2. Double-click the **ReelRelay** icon on your desktop.
 3. The launcher creates or rebuilds `.venv`, installs dependencies, starts the
-   server, and opens the browser.
+   server in the background, and opens the browser.
 
-Keep the console window open while you use the app. Close it (or press
-`Ctrl+C`) to stop ReelRelay.
+A console window shows the address and recent server output. You can close it
+without stopping ReelRelay; the app keeps running in the background. Use the
+**Stop ReelRelay** desktop icon (or `run-reelrelay.bat -Stop`) when you want to
+shut it down.
 
 ### Manual setup: Windows
 
@@ -863,7 +866,7 @@ Then restart the app. If a previously working link fails, update yt-dlp first.
 
 ### How do I uninstall it?
 
-Delete the repository folder and the desktop shortcut. Nothing is installed
+Delete the repository folder and both desktop shortcuts. Nothing is installed
 system-wide. Browser downloads are separate files and are not touched.
 
 ## Contributing

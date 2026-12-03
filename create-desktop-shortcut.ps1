@@ -1,5 +1,6 @@
-# Creates a ReelRelay shortcut on your desktop.
-# Run this once. After that, double-click the ReelRelay icon to start the app.
+# Creates ReelRelay shortcuts on your desktop.
+# Run this once. After that, double-click the ReelRelay icon to start the app,
+# or the Stop ReelRelay icon to shut down the background server.
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,34 +17,46 @@ if (-not (Test-Path -LiteralPath $Launcher)) {
     exit 1
 }
 
+function New-LauncherShortcut(
+    [string]$Path,
+    [string]$Arguments,
+    [string]$Description
+) {
+    $Shell = New-Object -ComObject WScript.Shell
+    $Shortcut = $Shell.CreateShortcut($Path)
+    $Shortcut.TargetPath = $Launcher
+    $Shortcut.Arguments = $Arguments
+    $Shortcut.WorkingDirectory = $Root
+    $Shortcut.Description = $Description
+    $Shortcut.WindowStyle = 1  # normal window: shows progress and status
+    if (Test-Path -LiteralPath $Icon) {
+        $Shortcut.IconLocation = "$Icon,0"
+    }
+    $Shortcut.Save()
+}
+
 try {
     $Desktop = [Environment]::GetFolderPath('Desktop')
     if (-not $Desktop -or -not (Test-Path -LiteralPath $Desktop)) {
         throw 'The Desktop folder could not be located.'
     }
 
-    $ShortcutPath = Join-Path $Desktop 'ReelRelay.lnk'
-    $Shell = New-Object -ComObject WScript.Shell
-    $Shortcut = $Shell.CreateShortcut($ShortcutPath)
+    $StartPath = Join-Path $Desktop 'ReelRelay.lnk'
+    $StopPath = Join-Path $Desktop 'Stop ReelRelay.lnk'
 
-    $Shortcut.TargetPath = $Launcher
-    $Shortcut.WorkingDirectory = $Root
-    $Shortcut.Description = 'Start ReelRelay and open it in your browser'
-    $Shortcut.WindowStyle = 1  # normal window: shows progress and keeps errors visible
+    New-LauncherShortcut $StartPath '' 'Start ReelRelay and open it in your browser'
+    New-LauncherShortcut $StopPath '-Stop' 'Stop the ReelRelay server running in the background'
 
-    if (Test-Path -LiteralPath $Icon) {
-        $Shortcut.IconLocation = "$Icon,0"
-    }
-
-    $Shortcut.Save()
-
-    Write-Host "  Done. A ReelRelay icon is now on your desktop:" -ForegroundColor Green
-    Write-Host "  $ShortcutPath"
+    Write-Host "  Done. Two icons are now on your desktop:" -ForegroundColor Green
+    Write-Host "  $StartPath"
+    Write-Host "  $StopPath"
     Write-Host ""
-    Write-Host "  Double-click it whenever you want to download something."
+    Write-Host "  Double-click ReelRelay whenever you want to download something."
+    Write-Host "  It keeps running after the launcher window closes; use Stop ReelRelay"
+    Write-Host "  to shut it down."
     Write-Host "  The first launch may take a minute while Python packages install."
 } catch {
-    Write-Host "  ERROR: The shortcut could not be created: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "  ERROR: The shortcuts could not be created: $($_.Exception.Message)" -ForegroundColor Red
     Read-Host "  Press Enter to close"
     exit 1
 }

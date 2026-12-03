@@ -93,6 +93,9 @@ tmp/
 *.log
 logs/
 
+# ReelRelay launcher state
+.reelrelay-state.json
+
 # FastAPI specific
 .pytest_cache/
 .coverage
