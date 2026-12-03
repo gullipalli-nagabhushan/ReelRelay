@@ -1315,6 +1315,7 @@ a:hover {
     border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--surface-strong);
+    transition: aspect-ratio 0.22s ease;
 }
 
 .image-thumb {
@@ -1362,17 +1363,38 @@ a:hover {
 }
 
 .image-carousel .carousel-item {
+    display: none;
     height: clamp(240px, 46vw, 460px);
     background:
         radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.06), transparent 60%),
         #05060a;
 }
 
+/* The frame takes the aspect ratio of the selected crop shape, so switching
+   Auto/Landscape/Portrait/Square changes the visible photo like an editor's
+   crop preview. Height stays fixed and the width follows the ratio. */
+.image-carousel .carousel-item.active,
+.image-carousel .carousel-item-next,
+.image-carousel .carousel-item-prev {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.image-carousel .image-frame {
+    height: 100%;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    background: #05060a;
+}
+
 .image-carousel .carousel-item img {
     display: block;
     width: 100%;
     height: 100%;
-    object-fit: contain;
+    object-fit: cover;
 }
 
 .image-carousel .carousel-caption {
@@ -1393,8 +1415,8 @@ a:hover {
     background-color: var(--rose);
 }
 
-/* Bootstrap's default chevrons are black and nearly invisible on the dark
-   carousel. Give them a lit circular button on both sides instead. */
+/* A light circular button with a dark-grey chevron, so the arrows stand
+   clearly apart from the near-black carousel instead of blending into it. */
 .image-carousel .carousel-control-prev,
 .image-carousel .carousel-control-next {
     top: 50%;
@@ -1402,8 +1424,9 @@ a:hover {
     height: 44px;
     transform: translateY(-50%);
     border-radius: 999px;
-    background: rgba(8, 10, 18, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.32);
+    background: rgba(226, 232, 240, 0.92);
+    border: 1px solid rgba(15, 23, 42, 0.35);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
     opacity: 1;
     z-index: 4;
     transition: background 0.18s ease, transform 0.18s ease;
@@ -1421,7 +1444,7 @@ a:hover {
 .image-carousel .carousel-control-next:hover,
 .image-carousel .carousel-control-prev:focus-visible,
 .image-carousel .carousel-control-next:focus-visible {
-    background: rgba(255, 255, 255, 0.2);
+    background: #f8fafc;
     transform: translateY(-50%) scale(1.06);
 }
 
@@ -1429,7 +1452,8 @@ a:hover {
 .image-carousel .carousel-control-next-icon {
     width: 1.05rem;
     height: 1.05rem;
-    filter: invert(1) grayscale(100%);
+    filter: none;
+    opacity: 0.82;
 }
 
 .badge-recommended {

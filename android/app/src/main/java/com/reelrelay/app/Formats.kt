@@ -108,19 +108,36 @@ data class ImageChoice(
  * Auto keeps the uploaded photo untouched; landscape/portrait/square
  * centre-crop exactly like [ImageCropper] and become JPEG.
  */
+/**
+ * Pixel size the Images tab will save for [shape]. Auto reports the source
+ * size; the concrete shapes use the same centre crop as [ImageCropper].
+ */
+internal fun ImageChoice.outputSize(shape: String): Pair<Int, Int> {
+    if (width <= 0 || height <= 0) return 0 to 0
+    val normalized = shape.lowercase(Locale.US)
+    val concrete = normalized == "landscape" ||
+        normalized == "portrait" ||
+        normalized == "square"
+    if (!concrete) return width to height
+    val crop = centreCrop(width, height, normalized)
+    return crop.width to crop.height
+}
+
+/**
+ * Resolution and format the Images tab will save for [shape].
+ *
+ * Auto keeps the uploaded photo untouched; landscape/portrait/square
+ * centre-crop exactly like [ImageCropper] and become JPEG.
+ */
 internal fun ImageChoice.outputLabel(shape: String): String {
     val normalized = shape.lowercase(Locale.US)
     val concrete = normalized == "landscape" ||
         normalized == "portrait" ||
         normalized == "square"
     val ext = if (concrete) "jpg" else this.ext
-    val dimensions = if (width > 0 && height > 0) {
-        val crop = if (concrete) {
-            centreCrop(width, height, normalized)
-        } else {
-            CropRect(0, 0, width, height)
-        }
-        "${crop.width}×${crop.height}"
+    val (outWidth, outHeight) = outputSize(shape)
+    val dimensions = if (outWidth > 0 && outHeight > 0) {
+        "${outWidth}×${outHeight}"
     } else {
         ""
     }

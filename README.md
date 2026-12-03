@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.11.0 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.11.1 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -505,12 +505,15 @@ embedding.
 
 The **Images** tab has the same shape control for downloads. **Auto** keeps the
 original photo and format; the explicit shapes centre-crop to a JPEG so a
-carousel photo can be saved as a wallpaper or social tile. Each row updates its
-size caption as the shape changes, so the picker shows exactly what will be
-written to disk rather than the upload's metadata size. The carousel has
-visible side arrows, and the confirmation panel lets you rename the file before
-it starts. The extension is chosen by the plan, so a selected format can never
-change underneath the name.
+carousel photo can be saved as a wallpaper or social tile. Picking a shape
+reshapes the carousel and every row thumbnail to the output aspect ratio and
+centre-crops the picture, so it previews the real download like an image
+editor. Each row updates its size caption at the same time, so the picker shows
+exactly what will be written to disk rather than the upload's metadata size. The
+carousel has visible side arrows with a light button and a dark-grey chevron so
+they never disappear into the dark backdrop, and the confirmation panel lets you
+rename the file before it starts. The extension is chosen by the plan, so a
+selected format can never change underneath the name.
 
 The preview page runs the same lookup before a download starts. Each audio card
 shows **Synced lyrics**, **Lyrics** or **No lyrics** when a block or LRCLIB match
@@ -640,8 +643,10 @@ extraction, merging and audio conversion all run on the phone.
   image is no longer forced into a square. Cover embedding is best-effort — if
   the artwork cannot be decoded the audio is still written with its tags.
 - The **Images** tab offers the same four shapes for photos. Auto keeps the
-  original bytes; the other choices centre-crop to a JPEG. Each row shows the
-  exact resolution and format the selected shape will save (for example
+  original bytes; the other choices centre-crop to a JPEG. Picking a shape
+  reshapes the preview strip and row thumbnails to the output ratio, so the
+  picture itself previews the crop. Each row also shows the exact resolution
+  and format the selected shape will save (for example
   `404×720 JPG · cropped`), and the filename dialog repeats it. To keep that
   honest, the app reads the real image header with a ranged request when a
   thumbnail's metadata differs from the bytes the CDN serves. A horizontal

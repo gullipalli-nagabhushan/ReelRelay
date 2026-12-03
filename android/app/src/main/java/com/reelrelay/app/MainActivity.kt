@@ -520,6 +520,7 @@ class MainActivity : AppCompatActivity() {
             val row = binding.imagesList.getChildAt(index)
             // Keep the promised download size in step with the shape toggle.
             row.findViewById<TextView>(R.id.imageDetail).text = image.detailFor(state.imageShape)
+            applyPreviewShape(row.findViewById(R.id.imageThumb), image, state.imageShape)
             val key = image.downloadKey()
             val downloaded = key in state.completedKeys
             val active = state.downloading && state.activeKey == key
@@ -542,6 +543,17 @@ class MainActivity : AppCompatActivity() {
             row.findViewById<TextView>(R.id.imageStatus).isVisible = downloaded
             row.alpha = if (state.downloading && !active) 0.55f else 1f
         }
+
+        // The preview strip follows the same shape so the image itself, not
+        // just the caption, shows what the crop will look like.
+        for (index in 0 until binding.imageCarousel.childCount) {
+            val image = images.getOrNull(index) ?: continue
+            applyPreviewShape(
+                binding.imageCarousel.getChildAt(index),
+                image,
+                state.imageShape,
+            )
+        }
     }
 
     /**
@@ -552,6 +564,26 @@ class MainActivity : AppCompatActivity() {
      */
     private fun imageOutputLabel(image: ImageChoice, shape: String): String =
         image.outputLabel(shape)
+
+    /**
+     * Resizes a thumbnail to the aspect ratio of the file [shape] will save,
+     * so changing Auto/Landscape/Portrait/Square reshapes the picture itself
+     * like an editor's live crop preview. Coil's centre-crop then paints the
+     * same centre area [ImageCropper] writes.
+     */
+    private fun applyPreviewShape(view: View, image: ImageChoice, shape: String) {
+        val params = view.layoutParams ?: return
+        if (params.width <= 0) return
+        val (outWidth, outHeight) = image.outputSize(shape)
+        val height = if (outWidth > 0 && outHeight > 0) {
+            (params.width.toLong() * outHeight / outWidth).toInt().coerceAtLeast(1)
+        } else {
+            params.width
+        }
+        if (params.height == height) return
+        params.height = height
+        view.layoutParams = params
+    }
 
     /** Keeps the segmented control in step with the ViewModel's saved choice. */
     private fun syncCoverShape(shape: String) {

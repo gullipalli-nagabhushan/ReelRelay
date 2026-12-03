@@ -81,6 +81,9 @@ def test_preview_images_tab_has_a_shape_control(client: TestClient) -> None:
         'name="imageShape"',
         "original photo",
         "data-image-outputs",
+        "data-image-frame",
+        "image-frame",
+        "aspectRatio",
         "Downloads as",
         "1280 × 720 JPG · original",
     ):

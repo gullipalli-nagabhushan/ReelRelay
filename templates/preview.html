@@ -469,12 +469,16 @@
                     {% endif %}
                     <div class="carousel-inner">
                         {% for option in media.image_options %}
-                        <div class="carousel-item{% if loop.first %} active{% endif %}">
-                            <img src="{{ option.preview or option.thumbnail or media.thumbnail }}"
-                                 alt="{{ option.label }} — {{ option.detail }}"
-                                 referrerpolicy="no-referrer"
-                                 loading="{{ 'eager' if loop.first else 'lazy' }}">
-                            <div class="carousel-caption" data-image-outputs='{{ option.outputs|tojson }}'>
+                        <div class="carousel-item{% if loop.first %} active{% endif %}"
+                             data-image-outputs='{{ option.outputs|tojson }}'>
+                            <div class="image-frame" data-image-frame
+                                 {% if option.outputs['auto'].width and option.outputs['auto'].height %}style="aspect-ratio: {{ option.outputs['auto'].width }} / {{ option.outputs['auto'].height }};"{% endif %}>
+                                <img src="{{ option.preview or option.thumbnail or media.thumbnail }}"
+                                     alt="{{ option.label }} — {{ option.detail }}"
+                                     referrerpolicy="no-referrer"
+                                     loading="{{ 'eager' if loop.first else 'lazy' }}">
+                            </div>
+                            <div class="carousel-caption">
                                 <span class="chip chip-strong">{{ option.label }}</span>
                                 <span class="chip">{{ option.detail }}</span>
                                 <span class="chip chip-output image-output">{{ option.outputs['auto'].label }}</span>
@@ -499,7 +503,8 @@
                 <div class="option-list image-list">
                     {% for option in media.image_options %}
                     <div class="option-row image-row" data-image-outputs='{{ option.outputs|tojson }}'>
-                        <div class="image-thumb-wrap">
+                        <div class="image-thumb-wrap" data-image-frame
+                             {% if option.outputs['auto'].width and option.outputs['auto'].height %}style="aspect-ratio: {{ option.outputs['auto'].width }} / {{ option.outputs['auto'].height }};"{% endif %}>
                             <img class="image-thumb"
                                  src="{{ option.thumbnail or media.thumbnail }}"
                                  alt="Preview of {{ option.label }}"
@@ -1136,6 +1141,15 @@
                 const button = holder.querySelector('.download-trigger');
                 if (button) {
                     button.dataset.size = output.dimensions || 'the original image';
+                }
+                // Resize the visible frame to the real output aspect ratio and
+                // let object-fit: cover paint the same centre crop ffmpeg will
+                // write. Auto reports the source size, so the full photo shows.
+                if (output.width > 0 && output.height > 0) {
+                    holder.querySelectorAll('[data-image-frame]').forEach((frame) => {
+                        frame.style.aspectRatio = `${output.width} / ${output.height}`;
+                        frame.dataset.shape = shape;
+                    });
                 }
             });
         }

@@ -48,8 +48,8 @@
     <string name="home_hint">Paste a link above to see video, audio and image options.</string>
     <string name="settings">Settings</string>
     <string name="images_title">Images</string>
-    <string name="images_summary">%1$d image · pick a shape to set its download size</string>
-    <string name="images_summary_plural">%1$d images · pick a shape to set their download size</string>
+    <string name="images_summary">%1$d image · pick a shape to preview its crop</string>
+    <string name="images_summary_plural">%1$d images · pick a shape to preview their crop</string>
     <string name="image_download">Download</string>
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">On-device options, mirroring the desktop environment.</string>
