@@ -6,6 +6,7 @@
 param(
     [int]$Port = 8080,
     [switch]$NoBrowser,
+    [switch]$NoFollow,
     [switch]$Stop
 )
 
@@ -84,6 +85,23 @@ function Stop-BackgroundServer([int]$ProcessId) {
     & "$env:SystemRoot\System32\taskkill.exe" /PID $ProcessId /T /F *> $null
 }
 
+function Show-LiveLog {
+    # Streams new lines as the server writes them. Closing this window or
+    # pressing Ctrl+C only stops the viewer; the background app keeps running.
+    if (-not (Test-Path -LiteralPath $LogFile)) {
+        Write-Host '  No log file is available for this instance.' -ForegroundColor DarkGray
+        return
+    }
+
+    Write-Host '  Recent server output:' -ForegroundColor DarkGray
+    Get-Content -LiteralPath $LogFile -Tail 6 -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    Write-Host ""
+    Write-Host '  Streaming live requests below. Close this window anytime; ReelRelay keeps running.' -ForegroundColor DarkGray
+    Write-Host ""
+    Get-Content -LiteralPath $LogFile -Wait -Tail 0
+}
+
 # --------------------------------------------------------------------------- #
 # Stop a background copy (used by the "Stop ReelRelay" desktop shortcut)
 # --------------------------------------------------------------------------- #
@@ -107,8 +125,8 @@ if ($Stop) {
         Write-Step 'ReelRelay is not running.'
     }
 
-    Write-Host ""
-    Read-Host "  Press Enter to close this window"
+    # Keep the confirmation visible for a moment, then close without a prompt.
+    Start-Sleep -Seconds 2
     exit 0
 }
 
@@ -273,10 +291,7 @@ if ($Existing) {
     Write-Step 'ReelRelay is already running. Opening it in your browser...'
     if (-not $NoBrowser) { Start-Process $Existing }
     Write-Host ""
-    Write-Host "  This window can be closed; ReelRelay keeps running." -ForegroundColor DarkGray
-    if (-not $NoBrowser) {
-        Read-Host "  Press Enter to close this window"
-    }
+    if (-not $NoFollow) { Show-LiveLog }
     exit 0
 }
 
@@ -355,13 +370,4 @@ Write-Step 'To stop it, use the Stop ReelRelay desktop shortcut or run:'
 Write-Host "    `"$Root\run-reelrelay.bat`" -Stop" -ForegroundColor DarkGray
 Write-Host ""
 
-if (Test-Path -LiteralPath $LogFile) {
-    Write-Host '  Recent server output:' -ForegroundColor DarkGray
-    Get-Content -LiteralPath $LogFile -Tail 6 -ErrorAction SilentlyContinue |
-        ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
-    Write-Host ""
-}
-
-if (-not $NoBrowser) {
-    Read-Host "  Press Enter to close this window (ReelRelay keeps running)"
-}
+if (-not $NoFollow) { Show-LiveLog }

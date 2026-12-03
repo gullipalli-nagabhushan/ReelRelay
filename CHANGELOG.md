@@ -10,9 +10,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - The Windows launcher now keeps ReelRelay running in the background. The
-  desktop shortcut still opens a status console with the address and recent
-  server output, but closing that window no longer stops the app. Shortcut
-  setup also creates a **Stop ReelRelay** icon (or run
+  desktop shortcut opens a console that streams the server log and live
+  requests, with no "press Enter" prompt; closing that window leaves the app
+  running. Shortcut setup also creates a **Stop ReelRelay** icon (or run
   `run-reelrelay.bat -Stop`) that shuts the background server down.
 - Shape changes now redraw the photo itself. The web carousel and Images rows,
   and the Android preview strip and rows, reshape to the selected output aspect

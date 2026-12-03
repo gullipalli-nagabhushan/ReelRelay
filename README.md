@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.11.2 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.11.3 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -213,7 +213,7 @@ flowchart LR
 3. The launcher creates or rebuilds `.venv`, installs dependencies, starts the
    server in the background, and opens the browser.
 
-A console window shows the address and recent server output. You can close it
+A console window streams the server log and live requests. You can close it
 without stopping ReelRelay; the app keeps running in the background. Use the
 **Stop ReelRelay** desktop icon (or `run-reelrelay.bat -Stop`) when you want to
 shut it down.
