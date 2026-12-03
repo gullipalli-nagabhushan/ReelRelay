@@ -20,6 +20,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the size caption.
 - Carousel arrows are now a light circular button with a dark-grey chevron, so
   they no longer blend into the near-black preview background.
+- The image preview matte now uses that same light tone, so the areas around a
+  letterboxed portrait or square photo — and any image that is still loading or
+  unavailable — show a soft grey frame instead of empty black boxes. The slide
+  caption became a compact dark pill so it stays readable on the light matte.
 - Image download sizes are shown before downloading. Every Images row now
   states the exact resolution, format and crop state the selected shape will
   save (for example `404 × 720 JPG · cropped`), and the web confirmation panel
