@@ -9,6 +9,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Square cover shapes, Images-tab shape controls and editable filenames. The
+  **Audio** and **Images** tabs on web and Android now offer Auto, Landscape
+  (16:9), Portrait (9:16) and Square (1:1); image downloads are centre-cropped
+  to JPEG when a concrete shape is chosen, while Auto keeps the original bytes.
+  Carousels gained visible side arrows on both platforms, and every download
+  opens a filename field prefilled with the media title. The server keeps the
+  plan's real extension when applying a rename.
 - YouTube community posts. `/post/…` links now preview and download in the web
   and Android apps: photo posts and carousels appear in the **Images** tab at the
   original upload size, and a post with an attached video is handled by the

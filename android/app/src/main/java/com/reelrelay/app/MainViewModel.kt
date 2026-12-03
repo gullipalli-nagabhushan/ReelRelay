@@ -38,6 +38,8 @@ data class MainUiState(
     val activeKey: String? = null,
     /** Audio cover crop: "auto", "landscape", "portrait" or "square". */
     val coverShape: String = "auto",
+    /** Images-tab crop: "auto" keeps the original photo; others centre-crop it. */
+    val imageShape: String = "auto",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -181,6 +183,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(coverShape = shape) }
     }
 
+    /** Images-tab crop, chosen before pressing an image's download button. */
+    fun setImageShape(shape: String) {
+        if (shape == _state.value.imageShape) return
+        _state.update { it.copy(imageShape = shape) }
+    }
+
     /**
      * Starts one format chosen from a Video or Audio row.
      *
@@ -188,7 +196,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * without a shared dropdown, and [activeKey] lets the UI show progress on
      * exactly that row.
      */
-    fun startDownload(choice: FormatChoice) {
+    fun startDownload(choice: FormatChoice, fileName: String? = null) {
         val snapshot = _state.value
         val info = snapshot.info ?: return
         val url = info.webpageUrl.ifBlank { return }
@@ -216,9 +224,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
+                val customName = fileName?.takeIf { it.isNotBlank() }
                 val playlist = snapshot.playlist
                 if (playlist != null) {
-                    downloadPlaylist(playlist, choice, processId, settings, key)
+                    // An untouched dialog is just the playlist title; keep each
+                    // entry's own title in that case.
+                    val playlistName = customName?.takeIf {
+                        it != sanitizeFileName(info.title) && it != info.title
+                    }
+                    downloadPlaylist(playlist, choice, processId, settings, key, playlistName)
                 } else {
                     downloadSingle(
                         url,
@@ -228,6 +242,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         info.audioMeta(snapshot.coverShape),
                         settings,
                         key,
+                        customName,
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -271,7 +286,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * so the Images card does not need its own progress widget. Carousel slides
      * are numbered to keep the original order in the Downloads folder.
      */
-    fun downloadImage(image: ImageChoice) {
+    fun downloadImage(image: ImageChoice, fileName: String? = null) {
         val snapshot = _state.value
         val info = snapshot.info ?: return
         if (snapshot.downloading) return
@@ -294,16 +309,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             var produced: File? = null
             try {
-                val base = sanitizeFileName(info.title)
-                val fileName = if (info.images.size > 1) {
-                    "$base ${image.index + 1}.${image.ext}"
+                val supplied = fileName?.takeIf { it.isNotBlank() }
+                val savedName = if (supplied != null) {
+                    "${sanitizeFileName(supplied)}.${image.ext}"
                 } else {
-                    "$base.${image.ext}"
+                    val base = sanitizeFileName(info.title)
+                    if (info.images.size > 1) {
+                        "$base ${image.index + 1}.${image.ext}"
+                    } else {
+                        "$base.${image.ext}"
+                    }
                 }
                 var lastPercent = -1
                 var lastStatusAt = 0L
                 val file = withContext(Dispatchers.IO) {
-                    repository.downloadImage(image, fileName, processId) { p, _, line ->
+                    repository.downloadImage(
+                        image,
+                        savedName,
+                        processId,
+                        snapshot.imageShape
+                    ) { p, _, line ->
                         val percent = p.coerceIn(0f, 100f).toInt()
                         val now = System.currentTimeMillis()
                         if (percent == lastPercent && now - lastStatusAt < 400L) {
@@ -378,6 +403,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         meta: AudioMeta?,
         settings: DownloadSettings,
         key: String,
+        fileName: String? = null,
     ) {
         var produced: File? = null
         var lastPercent = -1
@@ -385,7 +411,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val cookies = cookiesPath()
             val file = withContext(Dispatchers.IO) {
-                repository.download(url, title, choice, processId, cookies, meta, settings) { progress, eta, line ->
+                repository.download(
+                    url,
+                    title,
+                    choice,
+                    processId,
+                    cookies,
+                    meta,
+                    settings,
+                    fileName
+                ) { progress, eta, line ->
                     // Segment workers report every few kilobytes; rendering a
                     // whole screen for each one is what made the UI stutter.
                     val percent = progress.coerceIn(0f, 100f).toInt()
@@ -444,9 +479,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         processId: String,
         settings: DownloadSettings,
         key: String,
+        fileName: String? = null,
     ) {
         val total = listing.entries.size
         val cookies = cookiesPath()
+        val customBase = fileName?.takeIf { it.isNotBlank() }?.let(::sanitizeFileName)
         var saved = 0
         var overall = 0
         val failed = mutableListOf<String>()
@@ -474,6 +511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     coverCandidates = entry.coverCandidates,
                     coverShape = _state.value.coverShape,
                 )
+                val entryName = customBase?.let { "$it ${index + 1}" }
                 val file = withContext(Dispatchers.IO) {
                     repository.download(
                         entry.url,
@@ -483,6 +521,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cookies,
                         meta,
                         settings,
+                        entryName
                     ) { p, _, _ ->
                         val percent = p.coerceIn(0f, 100f).toInt()
                         val now = System.currentTimeMillis()

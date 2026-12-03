@@ -138,6 +138,16 @@ def _to_jpeg(data: bytes, shape: str = "square") -> bytes | None:
     return result.stdout
 
 
+def crop_jpeg(data: bytes, shape: str) -> bytes | None:
+    """Centre-crop raw image bytes to [shape] and return JPEG bytes.
+
+    Used by the Images tab when a concrete shape is requested. Unlike
+    [fetch_cover] this never picks a different source: the caller already has
+    the exact photo the user chose.
+    """
+    return _to_jpeg(data, shape)
+
+
 def fetch_cover(info: dict[str, Any], shape: str = "square") -> bytes | None:
     """Download the best available cover art as JPEG bytes of [shape]."""
     shape = resolve_shape(shape, info)

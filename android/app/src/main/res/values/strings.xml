@@ -33,7 +33,16 @@
     <string name="cover_shape_auto">Auto</string>
     <string name="cover_shape_landscape">Landscape</string>
     <string name="cover_shape_portrait">Portrait</string>
-    <string name="cover_shape_note">Auto follows the thumbnail. Landscape is 16:9, portrait is 9:16.</string>
+    <string name="cover_shape_square">Square</string>
+    <string name="cover_shape_note">Auto follows the thumbnail. Landscape is 16:9, portrait is 9:16, square is 1:1.</string>
+    <string name="image_shape_label">Image shape</string>
+    <string name="image_shape_auto">Auto</string>
+    <string name="image_shape_note">Auto keeps the original photo. Landscape crops to 16:9, portrait to 9:16, square to 1:1; cropped images are saved as JPEG.</string>
+    <string name="carousel_previous">Previous image</string>
+    <string name="carousel_next">Next image</string>
+    <string name="filename_title">File name</string>
+    <string name="filename_hint">File name</string>
+    <string name="filename_note">The extension is added automatically. Leave the suggested name or type your own.</string>
     <string name="downloaded_status">Downloaded</string>
     <string name="downloading_status">Downloading…</string>
     <string name="home_hint">Paste a link above to see video, audio and image options.</string>

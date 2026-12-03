@@ -629,6 +629,10 @@ def test_cover_shape_crops_with_the_expected_ffmpeg_filter(
     command = seen["command"]
     assert command[command.index("-vf") + 1] == "crop=min(iw\\,ih*9/16):min(ih\\,iw*16/9)"
 
+    cover._to_jpeg(b"\xff\xd8source", "square")
+    command = seen["command"]
+    assert command[command.index("-vf") + 1] == "crop=min(iw\\,ih):min(iw\\,ih)"
+
 
 def test_plan_audio_records_the_requested_cover_shape(
     sample_info: dict, ffmpeg_enabled: None
@@ -660,6 +664,35 @@ def test_carousel_plan_numbers_each_photo() -> None:
     assert plan.filename == "Post by nasa 2.jpg"
     assert plan.stream_url == "https://cdn.example/photo2.jpg"
 
+
+def test_plan_image_crops_when_a_shape_is_requested() -> None:
+    plan = build_plan(
+        _photo_info(), kind="image", option_id="image-0", cover_shape="square"
+    )
+
+    assert plan.mode == "image_crop"
+    assert plan.cover_shape == "square"
+    assert plan.media_type == "image/jpeg"
+    assert plan.filename == "Photo by nasa.jpg"
+    assert plan.container == "jpg"
+
+
+def test_filename_override_keeps_the_planned_extension() -> None:
+    image = build_plan(
+        _photo_info(),
+        kind="image",
+        option_id="image-0",
+        filename="My favourite photo.mp4",
+    )
+    assert image.filename == "My favourite photo.jpg"
+
+    renamed = build_plan(
+        _photo_info(),
+        kind="image",
+        option_id="image-0",
+        filename="  Custom name.  ",
+    )
+    assert renamed.filename == "Custom name.jpg"
 
 class _FakeYDL:
     payload: dict = {}

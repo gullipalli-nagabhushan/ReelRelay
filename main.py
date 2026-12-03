@@ -415,6 +415,7 @@ async def api_prepare(
     copyright: str | None = None,
     publisher: str | None = None,
     isrc: str | None = None,
+    filename: str | None = Query(None, max_length=160),
 ):
     if not is_valid_url(url):
         return JSONResponse({"ok": False, "error": "Not a supported video URL."}, status_code=400)
@@ -440,6 +441,7 @@ async def api_prepare(
             cover_shape=cover_shape,
             use_ai_lyrics=ai_lyrics,
             use_ai_tags=ai_tags,
+            filename=filename,
         )
     except (ExtractionError, UnavailableError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
@@ -469,6 +471,7 @@ async def api_prepare(
         "cover_shape": cover_shape,
         "ai_lyrics": "1" if ai_lyrics else "0",
         "ai_tags": "1" if ai_tags else "0",
+        "filename": filename,
         **tags,
     }
     query = urlencode({key: value for key, value in params.items() if value not in (None, "")})
@@ -622,6 +625,7 @@ async def download(
     copyright: str | None = None,
     publisher: str | None = None,
     isrc: str | None = None,
+    filename: str | None = Query(None, max_length=160),
 ):
     if not is_valid_url(url):
         return _error_response(request, "Not a supported video URL.")
@@ -663,6 +667,7 @@ async def download(
             cover_shape=cover_shape,
             use_ai_lyrics=ai_lyrics,
             use_ai_tags=ai_tags,
+            filename=filename,
         )
         if token:
             progress.create(

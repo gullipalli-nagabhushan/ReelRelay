@@ -36,12 +36,16 @@ class DownloadRepository(private val context: Context) {
         cookiesPath: String? = null,
         meta: AudioMeta? = null,
         settings: DownloadSettings = DownloadSettings(),
+        fileName: String? = null,
         onProgress: (Float, Long, String) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val workDir = File(context.cacheDir, "reelrelay-$processId")
         if (!workDir.exists() && !workDir.mkdirs()) {
             throw IllegalStateException("Could not create a temporary download folder.")
         }
+        // The confirmation dialog can rename the file; otherwise the media
+        // title is used exactly as before.
+        val baseName = sanitizeFileName(fileName?.takeIf { it.isNotBlank() } ?: title)
         // One monotonic reporter for both paths: the bar never walks backwards,
         // even when the accelerated attempt fails and yt-dlp takes over.
         val progress = ProgressSink(onProgress)
@@ -52,7 +56,7 @@ class DownloadRepository(private val context: Context) {
                 try {
                     ParallelDownload.download(
                         context,
-                        title,
+                        baseName,
                         choice,
                         workDir,
                         settings,
@@ -80,7 +84,7 @@ class DownloadRepository(private val context: Context) {
             accelerated?.delete()
             workDir.listFiles()?.forEach { it.delete() }
             progress.beginFallback()
-            runYtDlp(url, choice, workDir, processId, cookiesPath, meta, progress)
+            runYtDlp(url, choice, workDir, processId, cookiesPath, meta, baseName, progress)
         } catch (t: Throwable) {
             workDir.deleteRecursively()
             throw t
@@ -148,6 +152,7 @@ class DownloadRepository(private val context: Context) {
         image: ImageChoice,
         fileName: String,
         processId: String,
+        shape: String = "auto",
         onProgress: (Float, Long, String) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val workDir = File(context.cacheDir, "reelrelay-$processId")
@@ -155,13 +160,32 @@ class DownloadRepository(private val context: Context) {
             throw IllegalStateException("Could not create a temporary download folder.")
         }
         try {
-            ImageDownloader.download(image, File(workDir, fileName)) { done, total ->
+            val original = ImageDownloader.download(image, File(workDir, fileName)) { done, total ->
                 val percent = if (total > 0L) {
                     (done * 100 / total).toInt().coerceIn(0, 99)
                 } else {
                     0
                 }
                 onProgress(percent.toFloat(), 0L, "Downloading ${image.label}…")
+            }
+            if (!ImageCropper.isShape(shape)) return@withContext original
+
+            // Auto keeps the original bytes. A concrete shape is centre-cropped
+            // to JPEG, so the saved file gets a .jpg name.
+            onProgress(99f, 0L, "Cropping ${image.label}…")
+            val cropped = File(workDir, "cropped.jpg")
+            val result = ImageCropper.crop(original, cropped, shape)
+            if (result == null) {
+                Log.w(TAG, "Photo crop failed; keeping the original image")
+                return@withContext original
+            }
+            val finalFile = File(workDir, "${original.nameWithoutExtension}.jpg")
+            original.delete()
+            if (result == finalFile) {
+                finalFile
+            } else {
+                if (finalFile.exists()) finalFile.delete()
+                if (result.renameTo(finalFile)) finalFile else result
             }
         } catch (t: Throwable) {
             workDir.deleteRecursively()
@@ -177,6 +201,7 @@ class DownloadRepository(private val context: Context) {
         processId: String,
         cookiesPath: String?,
         meta: AudioMeta?,
+        baseName: String,
         progress: ProgressSink,
     ): File {
         val request = YoutubeDLRequest(url)
@@ -184,7 +209,10 @@ class DownloadRepository(private val context: Context) {
         request.addOption("--no-mtime")
         request.addOption("--newline")
         request.addOption("--no-part")
-        request.addOption("-o", File(workDir, "%(title).150B.%(ext)s").absolutePath)
+        // Use the name confirmed by the user instead of yt-dlp's own title.
+        // A literal percent must be doubled so it is not read as a template.
+        val template = "${baseName.replace("%", "%%")}.%(ext)s"
+        request.addOption("-o", File(workDir, template).absolutePath)
         request.addOption("-f", choice.formatSelector)
         if (!cookiesPath.isNullOrBlank()) {
             request.addOption("--cookies", cookiesPath)
@@ -298,7 +326,7 @@ class DownloadRepository(private val context: Context) {
             // WAV, or a file the writer could not parse: let ffmpeg rebuild the
             // tag block, and keep the downloaded original if even that fails.
             progress.report(99f, 0L, "Adding tags and cover art…")
-            val tagged = File(workDir, "tagged.${produced.extension}")
+            val tagged = File(workDir, "${produced.nameWithoutExtension}.tagged.${produced.extension}")
             return try {
                 var embedded = runCatching {
                     FfmpegRunner.convertAudio(
@@ -330,8 +358,9 @@ class DownloadRepository(private val context: Context) {
                 }
                 if (embedded && tagged.isFile && tagged.length() > 0L) {
                     AudioTagger.embed(tagged, meta, cover)
+                    val finalFile = File(workDir, produced.name)
                     produced.delete()
-                    tagged
+                    if (tagged.renameTo(finalFile)) finalFile else tagged
                 } else {
                     tagged.delete()
                     produced

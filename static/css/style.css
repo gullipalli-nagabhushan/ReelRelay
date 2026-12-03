@@ -1385,6 +1385,45 @@ a:hover {
     background-color: var(--rose);
 }
 
+/* Bootstrap's default chevrons are black and nearly invisible on the dark
+   carousel. Give them a lit circular button on both sides instead. */
+.image-carousel .carousel-control-prev,
+.image-carousel .carousel-control-next {
+    top: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: rgba(8, 10, 18, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    opacity: 1;
+    z-index: 4;
+    transition: background 0.18s ease, transform 0.18s ease;
+}
+
+.image-carousel .carousel-control-prev {
+    left: 12px;
+}
+
+.image-carousel .carousel-control-next {
+    right: 12px;
+}
+
+.image-carousel .carousel-control-prev:hover,
+.image-carousel .carousel-control-next:hover,
+.image-carousel .carousel-control-prev:focus-visible,
+.image-carousel .carousel-control-next:focus-visible {
+    background: rgba(255, 255, 255, 0.2);
+    transform: translateY(-50%) scale(1.06);
+}
+
+.image-carousel .carousel-control-prev-icon,
+.image-carousel .carousel-control-next-icon {
+    width: 1.05rem;
+    height: 1.05rem;
+    filter: invert(1) grayscale(100%);
+}
+
 .badge-recommended {
     display: inline-flex;
     align-items: center;
@@ -2061,6 +2100,64 @@ a:hover {
 
 .confirm-fact.is-ok > i {
     color: var(--emerald);
+}
+
+.confirm-filename {
+    margin-top: 1.05rem;
+    text-align: left;
+}
+
+.confirm-filename > label {
+    display: block;
+    margin-bottom: 0.35rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.filename-field {
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.filename-field .form-control {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0.55rem 0.75rem;
+    color: var(--text);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+.filename-field .form-control:focus {
+    color: var(--text);
+    background: transparent;
+    box-shadow: none;
+}
+
+.filename-ext {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.04);
+    border-left: 1px solid var(--border);
+}
+
+.filename-hint {
+    margin: 0.4rem 0 0;
+    font-size: 0.72rem;
+    color: var(--muted);
+    line-height: 1.4;
 }
 
 .confirm-actions {

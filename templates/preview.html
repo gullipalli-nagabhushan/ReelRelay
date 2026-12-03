@@ -263,10 +263,12 @@
                             <label for="coverShapeLandscape">Landscape</label>
                             <input type="radio" name="coverShape" id="coverShapePortrait" value="portrait">
                             <label for="coverShapePortrait">Portrait</label>
+                            <input type="radio" name="coverShape" id="coverShapeSquare" value="square">
+                            <label for="coverShapeSquare">Square</label>
                         </div>
                         <span class="cover-shape-hint">
                             Auto matches this link's artwork ({{ media.cover_shape_default or 'square' }}).
-                            Landscape is 16:9, portrait is 9:16.
+                            Landscape is 16:9, portrait is 9:16, square is 1:1.
                         </span>
                     </div>
 
@@ -357,7 +359,8 @@
                         <i class="bi bi-info-circle"></i>
                         Tags are written for MP3, FLAC, M4A and WAV; WAV keeps only the basic
                         fields. Cover art comes from the video thumbnail; choose whether to crop it
-                        landscape (16:9), portrait (9:16) or let Auto follow the source. Lyrics come
+                        landscape (16:9), portrait (9:16), square (1:1) or let Auto follow the source.
+                        Lyrics come
                         from the description or LRCLIB and include synchronized LRC lines when
                         timings are available. Tick <strong>AI lyrics</strong> to transcribe the
                         audio with Groq when the free sources find nothing.
@@ -432,6 +435,26 @@
 
             <div class="tab-pane fade{% if active_tab == 'images' %} show active{% endif %}" id="imagesTab" role="tabpanel" aria-labelledby="imagesTabButton">
                 {% if media.image_options %}
+                <div class="cover-shape-picker" id="imageShapePicker">
+                    <span class="cover-shape-label">
+                        <i class="bi bi-aspect-ratio"></i> Image shape
+                    </span>
+                    <div class="segmented" role="radiogroup" aria-label="Downloaded image shape">
+                        <input type="radio" name="imageShape" id="imageShapeAuto" value="auto" checked>
+                        <label for="imageShapeAuto">Auto</label>
+                        <input type="radio" name="imageShape" id="imageShapeLandscape" value="landscape">
+                        <label for="imageShapeLandscape">Landscape</label>
+                        <input type="radio" name="imageShape" id="imageShapePortrait" value="portrait">
+                        <label for="imageShapePortrait">Portrait</label>
+                        <input type="radio" name="imageShape" id="imageShapeSquare" value="square">
+                        <label for="imageShapeSquare">Square</label>
+                    </div>
+                    <span class="cover-shape-hint">
+                        Auto keeps the original photo. Landscape crops to 16:9, portrait to 9:16
+                        and square to 1:1; cropped images are saved as JPEG.
+                    </span>
+                </div>
+
                 <div id="imageCarousel" class="carousel slide image-carousel"
                      data-bs-ride="false" data-bs-interval="false">
                     {% if media.image_options|length > 1 %}
@@ -596,6 +619,18 @@
                     </div>
                 </li>
             </ul>
+            <div class="confirm-filename">
+                <label for="confirmFilename">File name</label>
+                <div class="filename-field">
+                    <input type="text" class="form-control" id="confirmFilename"
+                           maxlength="160" autocomplete="off" spellcheck="false"
+                           placeholder="Suggested file name">
+                    <span class="filename-ext" id="confirmFilenameExt"></span>
+                </div>
+                <p class="filename-hint">
+                    The extension is added automatically. Leave the suggested name or type your own.
+                </p>
+            </div>
             <div class="download-actions confirm-actions">
                 <button type="button" class="btn btn-primary" id="confirmStart">
                     <i class="bi bi-download"></i> Confirm download
@@ -640,6 +675,8 @@
         const confirmTagsText = document.getElementById('confirmTagsText');
         const confirmStart = document.getElementById('confirmStart');
         const confirmCancel = document.getElementById('confirmCancel');
+        const confirmFilename = document.getElementById('confirmFilename');
+        const confirmFilenameExt = document.getElementById('confirmFilenameExt');
         const aiLyricsToggle = document.getElementById('aiLyrics');
         const aiTagsToggle = document.getElementById('aiTags');
         const aiStatus = document.getElementById('aiStatus');
@@ -660,6 +697,8 @@
         let lastButton = null;
         let token = null;
         let downloadUrl = null;
+        let preparedParams = null;
+        let preparedBaseName = '';
         let pollTimer = null;
         let clockTimer = null;
         let autoHide = null;
@@ -892,6 +931,10 @@
             busy = false;
             token = null;
             downloadUrl = null;
+            preparedParams = null;
+            preparedBaseName = '';
+            if (confirmFilename) confirmFilename.value = '';
+            if (confirmFilenameExt) confirmFilenameExt.textContent = '';
             if (lastButton) {
                 lastButton.disabled = false;
                 lastButton.classList.remove('is-loading');
@@ -963,6 +1006,23 @@
                     : 'Choose confirm to start the download.';
             }
 
+            // Show the suggested name without its extension; the extension is
+            // owned by the plan so a FLAC download cannot become an MP3.
+            const suggested = String(plan.filename || '').trim();
+            const dot = suggested.lastIndexOf('.');
+            const hasExtension = dot > 0 && dot > suggested.length - 6;
+            preparedBaseName = hasExtension ? suggested.slice(0, dot) : suggested;
+            if (confirmFilename) {
+                confirmFilename.value = preparedBaseName;
+                confirmFilename.setSelectionRange(
+                    preparedBaseName.length,
+                    preparedBaseName.length
+                );
+            }
+            if (confirmFilenameExt) {
+                confirmFilenameExt.textContent = hasExtension ? suggested.slice(dot) : '';
+            }
+
             const lyrics = plan.lyrics || {};
             const captions = plan.captions || {};
             if (plan.kind === 'audio' && confirmLyricsRow) {
@@ -1013,6 +1073,18 @@
                 hideOverlay();
                 return;
             }
+            // The user can rename the file in the confirmation step. Only add
+            // the override when the name actually changed, so an untouched
+            // field keeps the plan's quality suffix and numbering.
+            if (preparedParams) {
+                const typed = confirmFilename ? confirmFilename.value.trim() : '';
+                if (typed && typed !== preparedBaseName) {
+                    preparedParams.set('filename', typed);
+                } else {
+                    preparedParams.delete('filename');
+                }
+                downloadUrl = '/download?' + preparedParams.toString();
+            }
             const button = lastButton;
             showOverlay(button);
             if (titleEl) titleEl.textContent = button.dataset.label || 'Download';
@@ -1039,6 +1111,9 @@
                 if (button.dataset.kind === 'video') {
                     if (button.dataset.height) params.set('height', button.dataset.height);
                     if (button.dataset.container) params.set('container', button.dataset.container);
+                } else {
+                    const imageShape = document.querySelector('input[name="imageShape"]:checked');
+                    params.set('cover_shape', imageShape ? imageShape.value : 'auto');
                 }
             } else {
                 params.set('profile', button.dataset.profile || 'mp3_320');
@@ -1232,6 +1307,7 @@
 
             try {
                 const params = buildParams(button);
+                preparedParams = params;
                 const response = await fetch('/api/prepare?' + params.toString(), {
                     headers: { 'Accept': 'application/json' },
                     cache: 'no-store'

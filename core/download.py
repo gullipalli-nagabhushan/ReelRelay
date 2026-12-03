@@ -338,6 +338,48 @@ def _base_name(info: dict[str, Any], tags: dict[str, str]) -> str:
     return sanitize_filename(title or artist or "download", 150)
 
 
+_KNOWN_EXTENSIONS = {
+    ".mp4",
+    ".m4v",
+    ".webm",
+    ".mkv",
+    ".mov",
+    ".mp3",
+    ".m4a",
+    ".flac",
+    ".wav",
+    ".ogg",
+    ".opus",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".gif",
+}
+
+
+def _with_filename_override(original: str, override: str | None) -> str:
+    """Replace the base name while keeping the plan's real extension.
+
+    The user edits the name in the confirmation dialog; the container is
+    chosen by the plan (a FLAC download must stay ``.flac``), so any extension
+    typed into the field is discarded before the plan's own suffix is added.
+    """
+    raw = str(override or "").strip()
+    if not raw:
+        return original
+    cleaned = sanitize_filename(raw, 160)
+    if not cleaned:
+        return original
+    extension = os.path.splitext(original)[1]
+    stem, typed_ext = os.path.splitext(cleaned)
+    if typed_ext.lower() in _KNOWN_EXTENSIONS:
+        cleaned = stem.strip(" .")
+    if not cleaned:
+        return original
+    return sanitize_filename(f"{cleaned}{extension}", 180)
+
+
 def _size_from_formats(video: dict[str, Any] | None, audio: dict[str, Any] | None, duration: int) -> int | None:
     total = 0
     for fmt in (video, audio):
@@ -476,8 +518,15 @@ def plan_image(
     *,
     option_id: str | None,
     tags_override: dict[str, str] | None,
+    cover_shape: str = "auto",
 ) -> DownloadPlan:
-    """Build a plan for one photo, carousel image or video cover image."""
+    """Build a plan for one photo, carousel image or video cover image.
+
+    ``auto`` keeps the photo at its original resolution and format. An explicit
+    landscape/portrait/square choice centre-crops it to a JPEG, exactly like
+    the audio cover control, so the Images tab can hand back a ready-to-use
+    wallpaper or social tile.
+    """
     options = build_image_options(info)
     option = next((item for item in options if item["id"] == option_id), None)
     if option is None:
@@ -490,27 +539,40 @@ def plan_image(
     base = _base_name(info, tags)
     if len(options) > 1:
         base = f"{base} {int(option.get('index') or 0) + 1}"
-    filename = f"{base}.{option['ext']}"
+
+    shape = str(cover_shape or "auto").strip().lower()
+    crop = shape in ("landscape", "portrait", "square")
+    extension = "jpg" if crop else str(option["ext"])
+    filename = f"{base}.{extension}"
 
     headers = _stream_headers(
         {"http_headers": option.get("_headers") or {}},
         platform,
     )
+    notes = (
+        [
+            f"The photo is centre-cropped to {shape} and saved as a JPEG.",
+            "The original photo is untouched on the source site.",
+        ]
+        if crop
+        else ["The image is relayed as-is at its original resolution."]
+    )
     return DownloadPlan(
         kind="image",
-        mode="image",
+        mode="image_crop" if crop else "image",
         filename=sanitize_filename(filename, 180),
-        media_type=str(option.get("media_type") or "image/jpeg"),
+        media_type="image/jpeg" if crop else str(option.get("media_type") or "image/jpeg"),
         label=str(option.get("label") or "Image"),
         quality=str(option.get("quality") or "Photo"),
         size_label=str(option.get("size_label") or "Original size"),
         platform=platform,
-        notes=["The image is relayed as-is at its original resolution."],
+        notes=notes,
         content_length=None,
         estimated_total=None,
         stream_url=str(option["_url"]),
         headers=headers,
-        container=str(option["ext"]),
+        container=extension,
+        cover_shape=shape if crop else "auto",
         lyrics=lyrics.describe(
             lyrics.SOURCE_VIDEO,
             detail="Image downloads do not embed tags or lyrics.",
@@ -874,6 +936,31 @@ def _combine_cleanups(
 
 def prepare_stream(plan: DownloadPlan) -> PreparedStream:
     """Open the underlying stream. Blocking; call from a worker thread."""
+    if plan.mode == "image_crop":
+        if not plan.stream_url:
+            raise DownloadError("No image URL was resolved for this download.")
+        relay = RelayStream(plan.stream_url, plan.headers).open()
+        try:
+            data = b"".join(relay.chunks)
+        except Exception as exc:  # noqa: BLE001 - surface a friendly message
+            raise DownloadError(
+                "The photo could not be fetched from the source. Reload the preview and try again."
+            ) from exc
+        finally:
+            relay.close()
+        if not data:
+            raise DownloadError("The source returned an empty photo. Reload the preview and try again.")
+        cropped = cover.crop_jpeg(data, plan.cover_shape)
+        if not cropped:
+            raise DownloadError(
+                "The photo could not be cropped. Choose Auto to keep the original instead."
+            )
+        return PreparedStream(
+            chunks=iter([cropped]),
+            close=lambda: None,
+            content_length=len(cropped),
+        )
+
     if plan.mode == "image":
         if not plan.stream_url:
             raise DownloadError("No image URL was resolved for this download.")
@@ -1021,6 +1108,7 @@ def build_plan(
     cover_shape: str = "auto",
     use_ai_lyrics: bool = False,
     use_ai_tags: bool = False,
+    filename: str | None = None,
 ) -> DownloadPlan:
     if kind == "video":
         plan = plan_video(
@@ -1036,6 +1124,7 @@ def build_plan(
             info,
             option_id=option_id,
             tags_override=tags,
+            cover_shape=cover_shape,
         )
     elif kind == "audio":
         if not profile:
@@ -1057,4 +1146,5 @@ def build_plan(
     # Subtitles are not burned into either output, but the confirmation dialog
     # should still say whether the source has them.
     plan.captions = caption_summary(info)
+    plan.filename = _with_filename_override(plan.filename, filename)
     return plan

@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.9.0 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.10.0 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -393,9 +393,10 @@ Example response:
 | `format_id` | yt-dlp format id | Explicit audio stream selection. |
 | `embed_tags` | `true` \| `false` | Audio tags, default `true`. |
 | `embed_cover` | `true` \| `false` | Cover art, default `true`. |
-| `cover_shape` | `auto` \| `landscape` \| `portrait` \| `square` | How the embedded artwork is cropped. Default `auto` follows the source aspect ratio; landscape is 16:9 and portrait is 9:16. |
+| `cover_shape` | `auto` \| `landscape` \| `portrait` \| `square` | How embedded artwork or a downloaded image is cropped. Default `auto` follows the source aspect ratio for covers and keeps photos untouched; landscape is 16:9, portrait is 9:16 and square is 1:1. |
 | `ai_lyrics` | `true` \| `false` | Use the cached Groq lyrics result when free sources found nothing. |
 | `ai_tags` | `true` \| `false` | Fill empty tag fields from the description with AI. |
+| `filename` | text | Override the suggested filename. The plan's real extension is kept. |
 | `token` | up to 64 chars | Enables progress tracking. |
 | `title`, `artist`, `album`, `composer`, `genre`, `year`, `track`, `disc`, `copyright`, `publisher`, `isrc` | text | Override derived metadata. |
 
@@ -493,8 +494,16 @@ and gets no tags.
 The **Audio** tab also has a **Cover shape** control. **Auto** follows the
 source aspect ratio (wide artwork stays landscape, tall artwork stays portrait,
 and nearly square artwork keeps the square tile every player understands).
-**Landscape** crops to 16:9 and **Portrait** to 9:16; the web app does this with
-ffmpeg and the Android app with its own decoder before embedding.
+**Landscape** crops to 16:9, **Portrait** to 9:16 and **Square** to 1:1; the web
+app does this with ffmpeg and the Android app with its own decoder before
+embedding.
+
+The **Images** tab has the same shape control for downloads. **Auto** keeps the
+original photo and format; the explicit shapes centre-crop to a JPEG so a
+carousel photo can be saved as a wallpaper or social tile. The carousel has
+visible side arrows, and the confirmation panel lets you rename the file before
+it starts. The extension is chosen by the plan, so a selected format can never
+change underneath the name.
 
 The preview page runs the same lookup before a download starts. Each audio card
 shows **Synced lyrics**, **Lyrics** or **No lyrics** when a block or LRCLIB match
@@ -619,10 +628,14 @@ extraction, merging and audio conversion all run on the phone.
 - Audio profiles are tagged like the desktop app: title, channel as
   artist/album artist and the source page as comment. MP3, M4A and FLAC also get
   the video thumbnail as embedded cover art (WAV keeps the tags but has no cover
-  block). The **Audio** tab offers **Auto**, **Landscape** and **Portrait**
-  cover shapes; Auto follows the thumbnail's aspect ratio, so a wide image is no
-  longer forced into a square. Cover embedding is best-effort — if the artwork
-  cannot be decoded the audio is still written with its tags.
+  block). The **Audio** tab offers **Auto**, **Landscape**, **Portrait** and
+  **Square** cover shapes; Auto follows the thumbnail's aspect ratio, so a wide
+  image is no longer forced into a square. Cover embedding is best-effort — if
+  the artwork cannot be decoded the audio is still written with its tags.
+- The **Images** tab offers the same four shapes for photos. Auto keeps the
+  original bytes; the other choices centre-crop to a JPEG. A horizontal preview
+  strip with side arrows appears for carousels, and every download opens a
+  filename dialog prefilled with the media title.
 - High-resolution tracks are fetched over parallel `Range` connections, the same
   trick the desktop app uses, then remuxed on the phone by the bundled ffmpeg.
   Segments are sized from the file size — about four per connection, clamped

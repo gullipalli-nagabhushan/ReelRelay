@@ -33,9 +33,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.load
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.tabs.TabLayout
+import com.google.android.material.textfield.TextInputEditText
 import com.reelrelay.app.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
 
@@ -61,17 +63,21 @@ class MainActivity : AppCompatActivity() {
     private var selectedTab = TAB_VIDEO
     private var suppressTabCallback = false
     private var suppressCoverShape = false
+    private var suppressImageShape = false
+    private var pendingFileName: String? = null
     private var lastTabCounts = intArrayOf(-1, -1, -1)
 
     private val storagePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val choice = pendingChoice
             val image = pendingImage
+            val name = pendingFileName
             pendingChoice = null
             pendingImage = null
+            pendingFileName = null
             if (granted) {
-                choice?.let { viewModel.startDownload(it) }
-                image?.let { viewModel.downloadImage(it) }
+                choice?.let { viewModel.startDownload(it, name) }
+                image?.let { viewModel.downloadImage(it, name) }
             } else {
                 Snackbar.make(binding.root, R.string.storage_permission, Snackbar.LENGTH_LONG).show()
             }
@@ -116,10 +122,24 @@ class MainActivity : AppCompatActivity() {
                 when (checkedId) {
                     R.id.coverShapeLandscape -> "landscape"
                     R.id.coverShapePortrait -> "portrait"
+                    R.id.coverShapeSquare -> "square"
                     else -> "auto"
                 }
             )
         }
+        binding.imageShapeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (suppressImageShape || !isChecked) return@addOnButtonCheckedListener
+            viewModel.setImageShape(
+                when (checkedId) {
+                    R.id.imageShapeLandscape -> "landscape"
+                    R.id.imageShapePortrait -> "portrait"
+                    R.id.imageShapeSquare -> "square"
+                    else -> "auto"
+                }
+            )
+        }
+        binding.imageCarouselPrev.setOnClickListener { scrollImageCarousel(-1) }
+        binding.imageCarouselNext.setOnClickListener { scrollImageCarousel(1) }
 
         binding.downloadTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) {
@@ -176,23 +196,73 @@ class MainActivity : AppCompatActivity() {
             ) != PackageManager.PERMISSION_GRANTED
 
     private fun requestDownload(choice: FormatChoice) {
-        if (needsLegacyPermission()) {
-            pendingChoice = choice
-            pendingImage = null
-            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else {
-            viewModel.startDownload(choice)
+        val state = viewModel.state.value
+        if (state.downloading || choice.downloadKey() in state.completedKeys) return
+        promptFileName(defaultFileName()) { name ->
+            pendingFileName = name
+            if (needsLegacyPermission()) {
+                pendingChoice = choice
+                pendingImage = null
+                storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                viewModel.startDownload(choice, name)
+            }
         }
     }
 
     private fun requestImageDownload(image: ImageChoice) {
-        if (needsLegacyPermission()) {
-            pendingImage = image
-            pendingChoice = null
-            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        val state = viewModel.state.value
+        if (state.downloading || image.downloadKey() in state.completedKeys) return
+        val count = state.info?.images?.size ?: 0
+        val suggested = if (count > 1) {
+            "${defaultFileName()} ${image.index + 1}"
         } else {
-            viewModel.downloadImage(image)
+            defaultFileName()
         }
+        promptFileName(suggested) { name ->
+            pendingFileName = name
+            if (needsLegacyPermission()) {
+                pendingImage = image
+                pendingChoice = null
+                storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                viewModel.downloadImage(image, name)
+            }
+        }
+    }
+
+    /** The title-based name shown before every download starts. */
+    private fun defaultFileName(): String {
+        val title = viewModel.state.value.info?.title.orEmpty().trim()
+        return sanitizeFileName(title.ifBlank { "ReelRelay" })
+    }
+
+    /**
+     * Lets the user rename the file before downloading. The extension is added
+     * by the downloader, so only the base name is shown here.
+     */
+    private fun promptFileName(suggested: String, onConfirm: (String) -> Unit) {
+        val dialog = layoutInflater.inflate(R.layout.dialog_filename, null)
+        val input = dialog.findViewById<TextInputEditText>(R.id.fileNameInput)
+        input.setText(suggested)
+        input.setSelection(suggested.length)
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.filename_title)
+            .setView(dialog)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.download) { _, _ ->
+                val typed = input.text?.toString()?.trim().orEmpty()
+                onConfirm(typed.ifBlank { suggested })
+            }
+            .show()
+    }
+
+    /** Moves the image strip roughly one thumbnail left or right. */
+    private fun scrollImageCarousel(direction: Int) {
+        val step = (92 * resources.displayMetrics.density).toInt() +
+            (8 * resources.displayMetrics.density).toInt()
+        binding.imageCarouselScroll.smoothScrollBy(direction * step, 0)
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -273,6 +343,7 @@ class MainActivity : AppCompatActivity() {
         renderAudioChoices(audioChoices, state)
         renderImages(images, state)
         syncCoverShape(state.coverShape)
+        syncImageShape(state.imageShape)
         updateTabs(videoChoices.size, audioChoices.size, images.size)
         updateActionBar(state)
 
@@ -405,6 +476,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderImages(images: List<ImageChoice>, state: MainUiState) {
         binding.imagesSummary.isVisible = images.isNotEmpty()
         binding.imagesEmpty.isVisible = images.isEmpty()
+        binding.imageCarouselBar.isVisible = images.size > 1
         binding.imagesSummary.text = if (images.isEmpty()) {
             ""
         } else {
@@ -416,6 +488,7 @@ class MainActivity : AppCompatActivity() {
 
         if (images != lastImages) {
             lastImages = images
+            rebuildImageCarousel(images)
             binding.imagesList.removeAllViews()
             for (image in images) {
                 val row = layoutInflater.inflate(R.layout.item_image, binding.imagesList, false)
@@ -467,12 +540,47 @@ class MainActivity : AppCompatActivity() {
         val target = when (shape) {
             "landscape" -> R.id.coverShapeLandscape
             "portrait" -> R.id.coverShapePortrait
+            "square" -> R.id.coverShapeSquare
             else -> R.id.coverShapeAuto
         }
         if (binding.coverShapeGroup.checkedButtonId == target) return
         suppressCoverShape = true
         binding.coverShapeGroup.check(target)
         suppressCoverShape = false
+    }
+
+    /** Keeps the Images-tab shape control in step with the saved choice. */
+    private fun syncImageShape(shape: String) {
+        val target = when (shape) {
+            "landscape" -> R.id.imageShapeLandscape
+            "portrait" -> R.id.imageShapePortrait
+            "square" -> R.id.imageShapeSquare
+            else -> R.id.imageShapeAuto
+        }
+        if (binding.imageShapeGroup.checkedButtonId == target) return
+        suppressImageShape = true
+        binding.imageShapeGroup.check(target)
+        suppressImageShape = false
+    }
+
+    /**
+     * Builds the horizontal preview strip. A single photo has no strip, so the
+     * rows stay as compact as before; a carousel gets visible side arrows.
+     */
+    private fun rebuildImageCarousel(images: List<ImageChoice>) {
+        binding.imageCarousel.removeAllViews()
+        for (image in images) {
+            val slide = layoutInflater.inflate(R.layout.item_carousel_image, binding.imageCarousel, false)
+            val thumb = slide.findViewById<ShapeableImageView>(R.id.carouselImage)
+            thumb.contentDescription = image.label
+            thumb.load(image.url) {
+                crossfade(180)
+                image.headers.forEach { (key, value) -> addHeader(key, value) }
+            }
+            thumb.setOnClickListener { requestImageDownload(image) }
+            binding.imageCarousel.addView(slide)
+        }
+        binding.imageCarouselScroll.scrollTo(0, 0)
     }
 
     private fun updateActionBar(state: MainUiState) {

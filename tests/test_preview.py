@@ -49,10 +49,12 @@ def test_preview_audio_tab_has_the_cover_shape_control(client: TestClient) -> No
         'id="coverShapeAuto"',
         'id="coverShapeLandscape"',
         'id="coverShapePortrait"',
+        'id="coverShapeSquare"',
         'name="coverShape"',
         "Cover shape",
         "16:9",
         "9:16",
+        "1:1",
     ):
         assert marker in body
 
@@ -65,6 +67,51 @@ def test_preview_images_tab_has_thumbnails_and_a_carousel(client: TestClient) ->
     assert 'class="image-thumb"' in body
     # The row thumbnail and carousel must get a URL, not an empty src.
     assert "https://i.ytimg.com/" in body
+
+
+def test_preview_images_tab_has_a_shape_control(client: TestClient) -> None:
+    body = client.post("/preview", data={"media_url": URL}).text
+
+    for marker in (
+        'id="imageShapePicker"',
+        'id="imageShapeAuto"',
+        'id="imageShapeLandscape"',
+        'id="imageShapePortrait"',
+        'id="imageShapeSquare"',
+        'name="imageShape"',
+        "original photo",
+    ):
+        assert marker in body
+
+
+def test_preview_carousel_shows_side_arrows(
+    client: TestClient, sample_info: dict
+) -> None:
+    sample_info.update(
+        {
+            "_platform": "instagram",
+            "_media_kind": "image",
+            "formats": [],
+            "thumbnails": [{"url": "https://cdn.example/photo1.jpg"}],
+            "_entries": [
+                {
+                    "id": "photo1",
+                    "formats": [],
+                    "thumbnails": [{"url": "https://cdn.example/photo1.jpg"}],
+                },
+                {
+                    "id": "photo2",
+                    "formats": [],
+                    "thumbnails": [{"url": "https://cdn.example/photo2.jpg"}],
+                },
+            ],
+        }
+    )
+
+    body = client.post("/preview", data={"media_url": URL}).text
+
+    assert "carousel-control-prev" in body
+    assert "carousel-control-next" in body
 
 
 def test_preview_tag_editor_lists_the_extra_fields(
@@ -124,9 +171,27 @@ def test_preview_has_a_download_confirmation_step(client: TestClient) -> None:
         'id="confirmCancel"',
         'id="confirmLyricsRow"',
         'id="confirmCaptionsRow"',
+        'id="confirmFilename"',
+        "File name",
         "Confirm download",
     ):
         assert marker in body
+
+
+def test_api_prepare_accepts_a_filename_override(client: TestClient) -> None:
+    payload = client.get(
+        "/api/prepare",
+        params={
+            "url": URL,
+            "kind": "audio",
+            "profile": "mp3_320",
+            "filename": "My custom name",
+        },
+    ).json()
+
+    assert payload["ok"] is True
+    assert payload["plan"]["filename"] == "My custom name.mp3"
+    assert "filename=My+custom+name" in payload["download_url"]
 
 
 def test_api_prepare_reports_lyrics_and_captions(
