@@ -9,6 +9,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Image download sizes are shown before downloading. Every Images row now
+  states the exact resolution, format and crop state the selected shape will
+  save (for example `404 × 720 JPG · cropped`), and the web confirmation panel
+  and Android filename dialog repeat it. Because thumbnail metadata can
+  disagree with the bytes a CDN actually serves — YouTube often lists a
+  `maxresdefault` as 1920×1080 while serving 1280×720 — the server reads the
+  real image header from the first 64 KiB, and Android does the same with a
+  ranged OkHttp request. Crop dimensions are rounded down to even pixels to
+  match ffmpeg's JPEG output exactly.
 - Square cover shapes, Images-tab shape controls and editable filenames. The
   **Audio** and **Images** tabs on web and Android now offer Auto, Landscape
   (16:9), Portrait (9:16) and Square (1:1); image downloads are centre-cropped

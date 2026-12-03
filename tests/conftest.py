@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from core import ai_lyrics, config, lyrics
+from core import ai_lyrics, config, imagesize, lyrics
 
 
 @pytest.fixture(autouse=True)
 def _no_online_lyrics(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the unit suite offline; tests opt in by patching this back on."""
     monkeypatch.setattr(config, "LYRICS_LOOKUP", False)
+    # Image probing is another network hop; tests use synthetic fixtures and
+    # the parser tests below exercise the header readers directly.
+    monkeypatch.setattr(imagesize, "probe", lambda *args, **kwargs: None)
     # AI tests patch their own key and HTTP layer. By default no key exists, so
     # a forgotten opt-in cannot reach Groq.
     monkeypatch.setattr(config, "GROQ_API_KEY", "")

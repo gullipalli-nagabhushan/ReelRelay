@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
 import httpx
 import yt_dlp
 
-from . import ai_lyrics, config, cover, lyrics
+from . import ai_lyrics, config, cover, imagesize, lyrics
 from .utils import clean_text, compact_number, human_duration, human_size
 
 logger = logging.getLogger(__name__)
@@ -1781,8 +1781,15 @@ def build_image_options(info: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         seen.add(key)
 
+        headers = entry.get("http_headers") or info.get("http_headers") or {}
         width = int(image.get("width") or 0)
         height = int(image.get("height") or 0)
+        # Some CDNs serve a smaller file than the metadata advertises (YouTube
+        # is the usual offender), which would make the Images tab promise the
+        # wrong cropped size. Read the real header once and fall back quietly.
+        actual = imagesize.probe(url, headers)
+        if actual:
+            width, height = actual
         ext = _image_extension(url)
         cover = bool(entry.get("formats")) or (total_entries == 1 and bool(info.get("formats")))
         index = len(options)
@@ -1820,11 +1827,47 @@ def build_image_options(info: dict[str, Any]) -> list[dict[str, Any]]:
                 # A small candidate for the row thumbnail and carousel, so a
                 # 20-megapixel original is not decoded to draw a 112px tile.
                 "_thumbnail": _image_thumbnail_url(entry, url),
-                "_headers": entry.get("http_headers") or info.get("http_headers") or {},
+                "_headers": headers,
             }
         )
 
     return options
+
+
+def _image_outputs(option: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Source and per-shape download details for one photo.
+
+    The Images tab needs to show what a click will actually produce: ``auto``
+    keeps the upload untouched, while landscape/portrait/square centre-crop to
+    a JPEG. Keeping this on the server means the browser and the real download
+    agree on the reported resolution and extension.
+    """
+    width = int(option.get("width") or 0)
+    height = int(option.get("height") or 0)
+    ext = str(option.get("ext") or "jpg")
+    outputs: dict[str, dict[str, Any]] = {}
+    for shape in cover.COVER_SHAPES:
+        if shape == "auto":
+            out_width, out_height, out_ext, suffix = width, height, ext, "original"
+        else:
+            out_width, out_height = cover.cropped_size(width, height, shape)
+            out_ext, suffix = "jpg", "cropped"
+        dimensions = (
+            f"{out_width} × {out_height}" if out_width and out_height else ""
+        )
+        label = " ".join(
+            part
+            for part in (dimensions, out_ext.upper(), f"· {suffix}")
+            if part
+        )
+        outputs[shape] = {
+            "width": out_width,
+            "height": out_height,
+            "ext": out_ext,
+            "dimensions": dimensions,
+            "label": label,
+        }
+    return outputs
 
 
 def build_view(info: dict[str, Any]) -> dict[str, Any]:
@@ -1897,6 +1940,9 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
             # and the download re-resolves the option from fresh extraction.
             "thumbnail": option.get("_thumbnail") or option.get("_url") or "",
             "preview": option.get("_url") or option.get("_thumbnail") or "",
+            # What each shape will actually save: resolution, extension and a
+            # ready-to-show label. The rows update as the user picks a shape.
+            "outputs": _image_outputs(option),
         }
         for option in image_options
     ]

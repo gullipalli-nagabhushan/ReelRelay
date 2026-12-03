@@ -80,6 +80,9 @@ def test_preview_images_tab_has_a_shape_control(client: TestClient) -> None:
         'id="imageShapeSquare"',
         'name="imageShape"',
         "original photo",
+        "data-image-outputs",
+        "Downloads as",
+        "1280 × 720 JPG · original",
     ):
         assert marker in body
 

@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.10.0 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.11.0 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -451,12 +451,17 @@ Instagram photo posts and carousels expose no video or audio formats, so the
 extractor asks yt-dlp to return the media metadata even when there is nothing
 playable. The photo URLs are the post's image candidates. The **Images** tab
 lists each carousel item separately with a small preview thumbnail and a
-Bootstrap carousel, and downloads it at its original resolution; video and
-audio links get one **Cover image** option built from the best thumbnail, which
-is the same artwork used for the audio tags. The row thumbnail uses the lightest
-CDN candidate while the carousel keeps the full-size image, so a 20-megapixel
-original is not decoded just to draw a tile. Images are relayed byte-for-byte
-and are never re-encoded.
+Bootstrap carousel, and downloads it at its original resolution by default;
+video and audio links get one **Cover image** option built from the best
+thumbnail, which is the same artwork used for the audio tags. Every row states
+the exact resolution and format the selected shape will save (for example
+"720 × 720 JPG · cropped"), and the confirmation dialog repeats it. Because
+thumbnail metadata can overstate the file a CDN actually serves — YouTube lists
+many `maxresdefault` images as 1920×1080 while serving 1280×720 — the server
+reads the real image header from the first 64 KiB before showing a size. The
+Android app uses the same check with a ranged OkHttp request. The row thumbnail
+uses the lightest CDN candidate while the carousel keeps the full-size image, so
+a 20-megapixel original is not decoded just to draw a tile.
 
 YouTube community posts (`youtube.com/post/…`) are not videos, so yt-dlp cannot
 read them as a watch URL. The extractor fetches the post page instead, reads the
@@ -500,7 +505,9 @@ embedding.
 
 The **Images** tab has the same shape control for downloads. **Auto** keeps the
 original photo and format; the explicit shapes centre-crop to a JPEG so a
-carousel photo can be saved as a wallpaper or social tile. The carousel has
+carousel photo can be saved as a wallpaper or social tile. Each row updates its
+size caption as the shape changes, so the picker shows exactly what will be
+written to disk rather than the upload's metadata size. The carousel has
 visible side arrows, and the confirmation panel lets you rename the file before
 it starts. The extension is chosen by the plan, so a selected format can never
 change underneath the name.
@@ -633,9 +640,13 @@ extraction, merging and audio conversion all run on the phone.
   image is no longer forced into a square. Cover embedding is best-effort — if
   the artwork cannot be decoded the audio is still written with its tags.
 - The **Images** tab offers the same four shapes for photos. Auto keeps the
-  original bytes; the other choices centre-crop to a JPEG. A horizontal preview
-  strip with side arrows appears for carousels, and every download opens a
-  filename dialog prefilled with the media title.
+  original bytes; the other choices centre-crop to a JPEG. Each row shows the
+  exact resolution and format the selected shape will save (for example
+  `404×720 JPG · cropped`), and the filename dialog repeats it. To keep that
+  honest, the app reads the real image header with a ranged request when a
+  thumbnail's metadata differs from the bytes the CDN serves. A horizontal
+  preview strip with side arrows appears for carousels, and every download
+  opens a filename dialog prefilled with the media title.
 - High-resolution tracks are fetched over parallel `Range` connections, the same
   trick the desktop app uses, then remuxed on the phone by the bundled ffmpeg.
   Segments are sized from the file size — about four per connection, clamped

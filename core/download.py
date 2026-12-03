@@ -544,6 +544,15 @@ def plan_image(
     crop = shape in ("landscape", "portrait", "square")
     extension = "jpg" if crop else str(option["ext"])
     filename = f"{base}.{extension}"
+    output_label = str(option.get("size_label") or "Original size")
+    if crop:
+        out_width, out_height = cover.cropped_size(
+            int(option.get("width") or 0),
+            int(option.get("height") or 0),
+            shape,
+        )
+        if out_width and out_height:
+            output_label = f"{out_width}×{out_height}"
 
     headers = _stream_headers(
         {"http_headers": option.get("_headers") or {}},
@@ -551,7 +560,7 @@ def plan_image(
     )
     notes = (
         [
-            f"The photo is centre-cropped to {shape} and saved as a JPEG.",
+            f"The photo is centre-cropped to {shape} ({output_label}) and saved as a JPEG.",
             "The original photo is untouched on the source site.",
         ]
         if crop
@@ -564,7 +573,7 @@ def plan_image(
         media_type="image/jpeg" if crop else str(option.get("media_type") or "image/jpeg"),
         label=str(option.get("label") or "Image"),
         quality=str(option.get("quality") or "Photo"),
-        size_label=str(option.get("size_label") or "Original size"),
+        size_label=output_label,
         platform=platform,
         notes=notes,
         content_length=None,

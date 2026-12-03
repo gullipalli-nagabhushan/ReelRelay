@@ -677,6 +677,46 @@ def test_plan_image_crops_when_a_shape_is_requested() -> None:
     assert plan.container == "jpg"
 
 
+def test_cropped_size_matches_the_crop_filters() -> None:
+    from core import cover
+
+    assert cover.cropped_size(1280, 720, "auto") == (1280, 720)
+    assert cover.cropped_size(1280, 720, "landscape") == (1280, 720)
+    assert cover.cropped_size(1280, 720, "portrait") == (404, 720)
+    assert cover.cropped_size(1280, 720, "square") == (720, 720)
+    assert cover.cropped_size(720, 1280, "landscape") == (720, 404)
+    assert cover.cropped_size(0, 0, "square") == (0, 0)
+
+
+def _sized_photo_info() -> dict:
+    info = _photo_info()
+    info["thumbnails"] = [
+        {"url": "https://cdn.example/photo1_s150.jpg", "width": 150, "height": 150},
+        {"url": "https://cdn.example/photo1.jpg", "width": 1600, "height": 900},
+    ]
+    return info
+
+
+def test_plan_image_reports_the_cropped_size() -> None:
+    plan = build_plan(
+        _sized_photo_info(), kind="image", option_id="image-0", cover_shape="square"
+    )
+
+    assert plan.size_label == "900×900"
+    assert "900×900" in plan.notes[0]
+
+
+def test_view_lists_the_size_for_every_shape() -> None:
+    view = build_view(_sized_photo_info())
+    outputs = view["image_options"][0]["outputs"]
+
+    assert outputs["auto"]["label"] == "1600 × 900 JPG · original"
+    assert outputs["landscape"]["label"] == "1600 × 900 JPG · cropped"
+    assert outputs["portrait"]["label"] == "506 × 900 JPG · cropped"
+    assert outputs["square"]["label"] == "900 × 900 JPG · cropped"
+    assert outputs["square"]["ext"] == "jpg"
+
+
 def test_filename_override_keeps_the_planned_extension() -> None:
     image = build_plan(
         _photo_info(),

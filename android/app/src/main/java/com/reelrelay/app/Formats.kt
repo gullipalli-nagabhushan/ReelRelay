@@ -103,6 +103,40 @@ data class ImageChoice(
 }
 
 /**
+ * Resolution and format the Images tab will save for [shape].
+ *
+ * Auto keeps the uploaded photo untouched; landscape/portrait/square
+ * centre-crop exactly like [ImageCropper] and become JPEG.
+ */
+internal fun ImageChoice.outputLabel(shape: String): String {
+    val normalized = shape.lowercase(Locale.US)
+    val concrete = normalized == "landscape" ||
+        normalized == "portrait" ||
+        normalized == "square"
+    val ext = if (concrete) "jpg" else this.ext
+    val dimensions = if (width > 0 && height > 0) {
+        val crop = if (concrete) {
+            centreCrop(width, height, normalized)
+        } else {
+            CropRect(0, 0, width, height)
+        }
+        "${crop.width}×${crop.height}"
+    } else {
+        ""
+    }
+    val suffix = if (concrete) "· cropped" else "· original"
+    return listOf(dimensions, ext.uppercase(Locale.US), suffix)
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
+}
+
+/** Row subtitle: quality plus the exact file the current shape produces. */
+internal fun ImageChoice.detailFor(shape: String): String =
+    listOf(quality, outputLabel(shape))
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+
+/**
  * Everything written into an audio file, mirroring the desktop app: the video
  * title, the channel as artist/album artist and the source page as comment.
  */

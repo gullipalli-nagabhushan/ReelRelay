@@ -474,9 +474,10 @@
                                  alt="{{ option.label }} — {{ option.detail }}"
                                  referrerpolicy="no-referrer"
                                  loading="{{ 'eager' if loop.first else 'lazy' }}">
-                            <div class="carousel-caption">
+                            <div class="carousel-caption" data-image-outputs='{{ option.outputs|tojson }}'>
                                 <span class="chip chip-strong">{{ option.label }}</span>
                                 <span class="chip">{{ option.detail }}</span>
+                                <span class="chip chip-output image-output">{{ option.outputs['auto'].label }}</span>
                             </div>
                         </div>
                         {% endfor %}
@@ -497,7 +498,7 @@
 
                 <div class="option-list image-list">
                     {% for option in media.image_options %}
-                    <div class="option-row image-row">
+                    <div class="option-row image-row" data-image-outputs='{{ option.outputs|tojson }}'>
                         <div class="image-thumb-wrap">
                             <img class="image-thumb"
                                  src="{{ option.thumbnail or media.thumbnail }}"
@@ -511,23 +512,25 @@
                                 <span class="quality-res">{{ option.detail }}</span>
                             </div>
                             <div class="chip-row">
-                                {% for badge in option.badges %}
-                                <span class="chip{% if loop.first %} chip-strong{% endif %}">{{ badge }}</span>
-                                {% endfor %}
+                                <span class="chip chip-strong image-badge-ext">{{ option.outputs['auto'].ext|upper }}</span>
+                                {% if option.outputs['auto'].dimensions %}
+                                <span class="chip image-badge-size">{{ option.outputs['auto'].dimensions }}</span>
+                                {% endif %}
                             </div>
                             <p class="option-note">
-                                Saved as a single image at its original resolution · <span>{{ option.size_label }}</span>
+                                <i class="bi bi-aspect-ratio"></i>
+                                Downloads as <span class="image-output">{{ option.outputs['auto'].label }}</span>
                             </p>
                         </div>
                         <button type="button"
-                                class="btn btn-download download-trigger"
+                                class="btn btn-download download-trigger image-download-trigger"
                                 data-kind="image"
                                 data-option="{{ option.id }}"
                                 data-quality="{{ option.quality }}"
                                 data-label="{{ option.label }} · {{ option.detail }}"
-                                data-size="{{ option.size_label }}">
+                                data-size="{{ option.outputs['auto'].dimensions or option.size_label }}">
                             <i class="bi bi-download"></i>
-                            <span>.{{ option.ext }}</span>
+                            <span class="image-ext">.{{ option.ext }}</span>
                         </button>
                     </div>
                     {% endfor %}
@@ -1100,6 +1103,43 @@
             pollProgress();
         }
 
+        function imageOutputsFor(element) {
+            try {
+                return JSON.parse(element.dataset.imageOutputs || '{}') || {};
+            } catch (error) {
+                return {};
+            }
+        }
+
+        // Repaint every photo row/caption with the resolution and format the
+        // selected shape will actually save. The server computes these numbers
+        // with the same crop rules used for the download, so the preview cannot
+        // promise one size and deliver another.
+        function applyImageShape() {
+            const selected = document.querySelector('input[name="imageShape"]:checked');
+            const shape = selected ? selected.value : 'auto';
+            document.querySelectorAll('[data-image-outputs]').forEach((holder) => {
+                const output = imageOutputsFor(holder)[shape];
+                if (!output) return;
+                holder.querySelectorAll('.image-output').forEach((element) => {
+                    element.textContent = output.label;
+                });
+                holder.querySelectorAll('.image-badge-ext').forEach((element) => {
+                    element.textContent = String(output.ext || '').toUpperCase();
+                });
+                holder.querySelectorAll('.image-badge-size').forEach((element) => {
+                    element.textContent = output.dimensions || 'Original size';
+                });
+                holder.querySelectorAll('.image-ext').forEach((element) => {
+                    element.textContent = '.' + (output.ext || '');
+                });
+                const button = holder.querySelector('.download-trigger');
+                if (button) {
+                    button.dataset.size = output.dimensions || 'the original image';
+                }
+            });
+        }
+
         function buildParams(button) {
             const params = new URLSearchParams();
             params.set('url', videoUrl);
@@ -1334,6 +1374,11 @@
         document.querySelectorAll('.download-trigger').forEach((button) => {
             button.addEventListener('click', () => startDownload(button));
         });
+
+        document.querySelectorAll('input[name="imageShape"]').forEach((input) => {
+            input.addEventListener('change', applyImageShape);
+        });
+        applyImageShape();
 
         if (confirmStart) confirmStart.addEventListener('click', beginDownload);
         if (confirmCancel) confirmCancel.addEventListener('click', hideOverlay);

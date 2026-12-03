@@ -316,6 +316,14 @@ a:hover {
     border-style: dashed;
 }
 
+/* The Images tab shows the exact file a shape will produce; tint that chip so
+   it reads as the output rather than another source badge. */
+.chip-output {
+    color: #dbeafe;
+    background: rgba(96, 165, 250, 0.14);
+    border-color: rgba(96, 165, 250, 0.38);
+}
+
 /* ---------- Hero --------------------------------------------------------- */
 
 .hero {

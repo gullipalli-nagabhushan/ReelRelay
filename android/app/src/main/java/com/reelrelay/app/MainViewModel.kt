@@ -116,13 +116,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.extractInfo(url, cookies)
         }
         val summary = buildSummary(info, maxHeight)
+        // yt-dlp's thumbnail dimensions can be a little optimistic; read the
+        // real image header so the Images tab shows the size that will be
+        // saved. Probe failures keep the metadata size.
+        val measured = summary.copy(
+            images = summary.images.map { image ->
+                val actual = ImageSize.measure(image.url, image.headers)
+                if (actual == null || actual.first <= 0 || actual.second <= 0) {
+                    image
+                } else {
+                    image.copy(width = actual.first, height = actual.second)
+                }
+            }
+        )
         _state.update {
             it.copy(
                 loadingInfo = false,
-                info = summary,
-                choices = summary.choices,
+                info = measured,
+                choices = measured.choices,
                 playlist = null,
-                error = if (summary.choices.isEmpty() && summary.images.isEmpty()) {
+                error = if (measured.choices.isEmpty() && measured.images.isEmpty()) {
                     "No downloadable formats were found for this link."
                 } else {
                     null

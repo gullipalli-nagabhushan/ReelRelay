@@ -18,7 +18,7 @@
     <string name="link_hint">Works with videos, Shorts, Reels, photo posts, carousels and playlists.</string>
     <string name="downloads_title">Downloads</string>
     <string name="downloads_heading">Choose a format</string>
-    <string name="downloads_subtitle">Video and audio are saved to Downloads/ReelRelay. Images keep their original resolution.</string>
+    <string name="downloads_subtitle">Video and audio are saved to Downloads/ReelRelay. Images keep their original quality unless you pick a crop shape.</string>
     <string name="downloads_hint">Choose a format above to download.</string>
     <string name="tab_video">Video</string>
     <string name="tab_audio">Audio</string>
@@ -48,8 +48,8 @@
     <string name="home_hint">Paste a link above to see video, audio and image options.</string>
     <string name="settings">Settings</string>
     <string name="images_title">Images</string>
-    <string name="images_summary">%1$d image · saved at the original resolution</string>
-    <string name="images_summary_plural">%1$d images · saved at the original resolution</string>
+    <string name="images_summary">%1$d image · pick a shape to set its download size</string>
+    <string name="images_summary_plural">%1$d images · pick a shape to set their download size</string>
     <string name="image_download">Download</string>
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">On-device options, mirroring the desktop environment.</string>

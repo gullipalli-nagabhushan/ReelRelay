@@ -219,7 +219,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             defaultFileName()
         }
-        promptFileName(suggested) { name ->
+        val size = imageOutputLabel(image, state.imageShape)
+        promptFileName(suggested, size) { name ->
             pendingFileName = name
             if (needsLegacyPermission()) {
                 pendingImage = image
@@ -239,13 +240,23 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Lets the user rename the file before downloading. The extension is added
-     * by the downloader, so only the base name is shown here.
+     * by the downloader, so only the base name is shown here. [output] describes
+     * the real saved resolution/format when the caller knows it (images).
      */
-    private fun promptFileName(suggested: String, onConfirm: (String) -> Unit) {
+    private fun promptFileName(
+        suggested: String,
+        output: String? = null,
+        onConfirm: (String) -> Unit,
+    ) {
         val dialog = layoutInflater.inflate(R.layout.dialog_filename, null)
         val input = dialog.findViewById<TextInputEditText>(R.id.fileNameInput)
         input.setText(suggested)
         input.setSelection(suggested.length)
+        val outputView = dialog.findViewById<TextView>(R.id.fileOutput)
+        if (!output.isNullOrBlank()) {
+            outputView.text = output
+            outputView.isVisible = true
+        }
 
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.filename_title)
@@ -493,10 +504,6 @@ class MainActivity : AppCompatActivity() {
             for (image in images) {
                 val row = layoutInflater.inflate(R.layout.item_image, binding.imagesList, false)
                 row.findViewById<TextView>(R.id.imageTitle).text = image.label
-                row.findViewById<TextView>(R.id.imageDetail).text =
-                    listOf(image.quality, image.detail)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · ")
                 row.findViewById<ShapeableImageView>(R.id.imageThumb).load(image.url) {
                     crossfade(180)
                     image.headers.forEach { (key, value) -> addHeader(key, value) }
@@ -511,6 +518,8 @@ class MainActivity : AppCompatActivity() {
         for (index in 0 until binding.imagesList.childCount) {
             val image = images.getOrNull(index) ?: continue
             val row = binding.imagesList.getChildAt(index)
+            // Keep the promised download size in step with the shape toggle.
+            row.findViewById<TextView>(R.id.imageDetail).text = image.detailFor(state.imageShape)
             val key = image.downloadKey()
             val downloaded = key in state.completedKeys
             val active = state.downloading && state.activeKey == key
@@ -534,6 +543,15 @@ class MainActivity : AppCompatActivity() {
             row.alpha = if (state.downloading && !active) 0.55f else 1f
         }
     }
+
+    /**
+     * Resolution and format the Images tab will save for [shape].
+     *
+     * Auto keeps the uploaded photo untouched; the other shapes centre-crop
+     * exactly like [ImageCropper], and the extension becomes JPEG.
+     */
+    private fun imageOutputLabel(image: ImageChoice, shape: String): String =
+        image.outputLabel(shape)
 
     /** Keeps the segmented control in step with the ViewModel's saved choice. */
     private fun syncCoverShape(shape: String) {

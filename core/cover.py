@@ -60,6 +60,36 @@ def resolve_shape(shape: str | None, info: dict[str, Any]) -> str:
     return "square"
 
 
+def cropped_size(width: int, height: int, shape: str) -> tuple[int, int]:
+    """Largest centred rectangle of [shape] inside a width×height source.
+
+    This mirrors the ffmpeg filter used by [_to_jpeg] and the Android
+    ``centreCrop`` helper, so the Images tab can display the exact resolution
+    a download will have before the user starts it. ``auto`` keeps the source
+    size, and an unknown shape or missing dimensions returns ``(0, 0)``.
+    """
+    if width <= 0 or height <= 0:
+        return 0, 0
+    normalized = str(shape or "auto").strip().lower()
+    if normalized == "landscape":
+        aspect = 16 / 9
+    elif normalized == "portrait":
+        aspect = 9 / 16
+    elif normalized == "square":
+        aspect = 1.0
+    else:
+        return width, height
+    if width / height > aspect:
+        out_width, out_height = int(height * aspect), height
+    else:
+        out_width, out_height = width, int(width / aspect)
+    # The MJPEG encoder uses 4:2:0, so ffmpeg rounds a crop down to even
+    # dimensions. Matching that keeps the advertised size pixel-exact.
+    out_width = max(1, out_width - out_width % 2)
+    out_height = max(1, out_height - out_height % 2)
+    return out_width, out_height
+
+
 def cover_candidates(info: dict[str, Any]) -> list[str]:
     """High-resolution JPEG candidates first, then whatever yt-dlp found."""
     video_id = info.get("_video_id") or info.get("id") or ""
