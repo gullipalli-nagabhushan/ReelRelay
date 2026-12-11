@@ -40,6 +40,51 @@ def test_video_catalog_includes_4k_and_1080p(sample_info: dict, ffmpeg_enabled: 
     assert by_id["v1080-h264-mp4"]["recommended"] is True
 
 
+def test_unusual_source_heights_keep_standard_quality_labels(
+    ffmpeg_enabled: None,
+) -> None:
+    info = {
+        "formats": [
+            {
+                "format_id": "400",
+                "ext": "mp4",
+                "vcodec": "avc1.640033",
+                "acodec": "none",
+                "width": 3600,
+                "height": 2026,
+                "tbr": 40000,
+                "url": "https://cdn.example/4k.mp4",
+            },
+            {
+                "format_id": "401",
+                "ext": "mp4",
+                "vcodec": "avc1.640028",
+                "acodec": "none",
+                "width": 1800,
+                "height": 1012,
+                "tbr": 8000,
+                "url": "https://cdn.example/1080.mp4",
+            },
+            {
+                "format_id": "140",
+                "ext": "m4a",
+                "vcodec": "none",
+                "acodec": "mp4a.40.2",
+                "abr": 128,
+                "url": "https://cdn.example/audio.m4a",
+            },
+        ]
+    }
+
+    by_id = {option["id"]: option for option in build_video_options(info)}
+
+    assert by_id["v2026-h264-mp4"]["height"] == 2026
+    assert by_id["v2026-h264-mp4"]["quality"] == "2160p"
+    assert by_id["v2026-h264-mp4"]["tier"] == "4K"
+    assert by_id["v1012-h264-mp4"]["quality"] == "1080p"
+    assert by_id["v1012-h264-mp4"]["tier"] == "Full HD"
+
+
 def test_video_catalog_includes_8k_when_configured(
     sample_info: dict, monkeypatch: pytest.MonkeyPatch, ffmpeg_enabled: None
 ) -> None:
@@ -326,6 +371,46 @@ def test_plan_ignores_an_unknown_subtitle_language(
         option_id="v1080-h264-mp4",
         subtitle_format="srt",
         subtitle_lang="ja",
+    )
+
+    assert plan.summary()["subtitle"] is False
+
+
+def test_plan_video_leaves_lyrics_to_audio_downloads(
+    sample_info: dict, ffmpeg_enabled: None
+) -> None:
+    sample_info["description"] = (
+        "Lyrics:\n"
+        "[Verse 1]\n"
+        "We're no strangers to love\n"
+        "You know the rules and so do I\n"
+    )
+
+    plan = build_plan(
+        sample_info,
+        kind="video",
+        option_id="v1080-h264-mp4",
+        lyrics_sidecar=True,
+    )
+
+    assert plan.lyrics_sidecar is False
+    assert plan.summary()["lyrics_sidecar"] is False
+    assert plan.lyrics["status"] == "video"
+
+
+def test_plan_audio_leaves_subtitles_to_video_downloads(
+    sample_info: dict, ffmpeg_enabled: None
+) -> None:
+    sample_info["subtitles"] = {
+        "en": [{"ext": "vtt", "url": "https://example.test/en.vtt"}]
+    }
+
+    plan = build_plan(
+        sample_info,
+        kind="audio",
+        profile="mp3_320",
+        subtitle_format="srt",
+        subtitle_lang="en",
     )
 
     assert plan.summary()["subtitle"] is False

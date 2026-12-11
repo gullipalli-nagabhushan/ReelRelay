@@ -1,6 +1,7 @@
 package com.reelrelay.app
 
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.min
 
 /** A direct media URL that can be fetched with parallel range requests. */
@@ -34,6 +35,8 @@ data class FormatChoice(
     val height: Int = 0,
     /** Source duration in seconds, used to report ffmpeg merge progress. */
     val durationSeconds: Int = 0,
+    /** "video" or "audio"; companion files follow this, not the row text. */
+    val kind: String = "video",
 ) {
     fun selectionLabel(): String = if (recommended) "★ $label" else label
 
@@ -288,6 +291,24 @@ private fun displayHeight(format: MediaFormat): Int {
     return if (width > 0 && height > 0) min(width, height) else height
 }
 
+private val STANDARD_HEIGHTS = intArrayOf(144, 240, 360, 480, 720, 1080, 1440, 2160, 4320)
+
+/**
+ * Snap an unusual source height to the quality tier viewers expect.
+ *
+ * Some uploads are encoded at, for example, 3600x2026. YouTube then serves a
+ * "4K" rendition that really is 2026 pixels high. The raw height still selects
+ * the stream, but labels should read 2160p instead of inventing 2026p. Only
+ * values within 8% of a standard tier are snapped, so cinematic crops keep
+ * their real short side.
+ */
+internal fun standardHeight(height: Int): Int {
+    if (height <= 0) return height
+    val nearest = STANDARD_HEIGHTS.minByOrNull { abs(it - height) } ?: return height
+    val tolerance = maxOf(8, height * 8 / 100)
+    return if (abs(nearest - height) <= tolerance) nearest else height
+}
+
 private fun isVertical(format: MediaFormat): Boolean =
     format.width > 0 && format.height > 0 && format.height > format.width
 
@@ -334,7 +355,7 @@ private fun durationLabel(seconds: Int): String {
     }
 }
 
-internal fun qualityName(height: Int): String = when (height) {
+internal fun qualityName(height: Int): String = when (standardHeight(height)) {
     4320 -> "8K"
     2160 -> "4K"
     1440 -> "2K"
@@ -344,7 +365,7 @@ internal fun qualityName(height: Int): String = when (height) {
     360 -> "SD"
     240 -> "Low"
     144 -> "Low"
-    else -> "${height}p"
+    else -> "${standardHeight(height)}p"
 }
 
 private fun codecFamily(codec: String?): String {
@@ -571,7 +592,7 @@ fun buildSummary(info: MediaInfo, maxHeight: Int = 4320): MediaSummary {
         PreviewSource(
             url = it.url!!,
             headers = streamHeaders(it, effective),
-            label = "${displayHeight(it)}p ${(it.ext ?: "mp4").uppercase(Locale.US)}",
+            label = "${standardHeight(displayHeight(it))}p ${(it.ext ?: "mp4").uppercase(Locale.US)}",
         )
     }
 
@@ -582,7 +603,7 @@ fun buildSummary(info: MediaInfo, maxHeight: Int = 4320): MediaSummary {
         val platform = effective.extractor?.replaceFirstChar { char -> char.uppercase() }
         if (!platform.isNullOrBlank()) add(platform)
         if (images.size > 1) add("${images.size} images")
-        usableVideo.map(::displayHeight).maxOrNull()?.let { add("up to ${it}p") }
+        usableVideo.map(::displayHeight).maxOrNull()?.let { add("up to ${standardHeight(it)}p") }
     }
 
     return MediaSummary(
@@ -721,7 +742,7 @@ private fun buildVideoChoices(
                 sizeLabel(totalBytes),
             )
             choices += FormatChoice(
-                label = "${height}p · ${meta.label} · ${container.uppercase(Locale.US)}",
+                label = "${standardHeight(height)}p · ${meta.label} · ${container.uppercase(Locale.US)}",
                 detail = detailLine(detail, "${meta.label} video + ${audioCodecName(audio)} audio"),
                 formatSelector = "$videoId+$audioId",
                 mergeTo = container,
@@ -746,7 +767,7 @@ private fun buildVideoChoices(
         val fps = fpsOf(prog)
         val bytes = estimatedBytes(prog, duration)
         choices += FormatChoice(
-            label = "${height}p · $codecLabel · ${ext.uppercase(Locale.US)}",
+            label = "${standardHeight(height)}p · $codecLabel · ${ext.uppercase(Locale.US)}",
             detail = detailLine(
                 qualityName(height),
                 if (fps >= 50) "$fps fps" else null,
@@ -820,6 +841,7 @@ private fun buildAudioChoices(
             formatSelector = sourceSelector,
             audio = sourceDownload,
             durationSeconds = duration,
+            kind = "audio",
         )
     }
 
@@ -843,6 +865,7 @@ private fun buildAudioChoices(
             extractAudioBitrate = if (profile.lossless) 0 else profile.bitrate,
             audio = sourceDownload,
             durationSeconds = duration,
+            kind = "audio",
         )
     }
 

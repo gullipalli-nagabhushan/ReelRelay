@@ -273,7 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val playlistName = customName?.takeIf {
                         it != sanitizeFileName(info.title) && it != info.title
                     }
-                    downloadPlaylist(playlist, choice, processId, settings, key, playlistName, extrasFor(snapshot, info))
+                    downloadPlaylist(playlist, choice, processId, settings, key, playlistName, extrasFor(snapshot, info, choice))
                 } else {
                     downloadSingle(
                         url,
@@ -284,7 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         settings,
                         key,
                         customName,
-                        extrasFor(snapshot, info),
+                        extrasFor(snapshot, info, choice),
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -520,10 +520,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Companion files requested in the extras card for the next download. */
-    private fun extrasFor(state: MainUiState, info: MediaSummary): DownloadExtras {
-        val caption = if (state.saveSubtitles) info.caption(state.subtitleCode) else null
+    private fun extrasFor(
+        state: MainUiState,
+        info: MediaSummary,
+        choice: FormatChoice,
+    ): DownloadExtras {
+        val audio = choice.kind == "audio"
+        val caption = if (!audio && state.saveSubtitles) {
+            info.caption(state.subtitleCode)
+        } else {
+            null
+        }
         return DownloadExtras(
-            saveLyrics = state.saveLyrics,
+            saveLyrics = audio && state.saveLyrics,
             subtitle = caption,
             subtitleFormat = state.subtitleFormat,
             subtitleHeaders = info.httpHeaders,

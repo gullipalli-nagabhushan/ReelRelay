@@ -256,7 +256,7 @@ internal fun buildPlaylistChoices(sample: MediaSummary?, maxHeight: Int = 4320):
     )
     for (height in heights) {
         rows += FormatChoice(
-            label = "${height}p · ${qualityName(height)} · MP4",
+            label = "${standardHeight(height)}p · ${qualityName(height)} · MP4",
             detail = "Applied to every video · falls back to a lower quality",
             formatSelector = "bv*[height<=$height]+ba/b[height<=$height]/b",
             mergeTo = "mp4",
@@ -281,7 +281,7 @@ internal fun buildPlaylistChoices(sample: MediaSummary?, maxHeight: Int = 4320):
         )
     }
 
-    val suggested = rows.firstOrNull { it.height == 1080 }
+    val suggested = rows.firstOrNull { standardHeight(it.height) == 1080 }
         ?: rows.firstOrNull { it.height > 0 }
         ?: rows.first()
     return rows.map { if (it === suggested) it.copy(recommended = true) else it }

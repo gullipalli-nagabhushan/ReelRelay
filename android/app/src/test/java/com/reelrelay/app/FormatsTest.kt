@@ -46,11 +46,43 @@ class FormatsTest {
     }
 
     @Test
+    fun `unusual source heights keep standard quality labels`() {
+        val json = """
+            {
+              "title": "Unusual source",
+              "extractor": "youtube",
+              "formats": [
+                {"format_id": "400", "ext": "mp4", "vcodec": "avc1.640033", "acodec": "none",
+                 "width": 3600, "height": 2026, "tbr": 40000, "url": "https://media.example/400.mp4"},
+                {"format_id": "401", "ext": "mp4", "vcodec": "avc1.640028", "acodec": "none",
+                 "width": 1800, "height": 1012, "tbr": 8000, "url": "https://media.example/401.mp4"},
+                {"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
+                 "abr": 128, "url": "https://media.example/140.m4a"}
+              ]
+            }
+        """.trimIndent()
+
+        val choices = summary(json).choices
+
+        val uhd = choices.first { it.height == 2026 }
+        assertEquals("2160p · H.264 · MP4", uhd.label)
+        assertTrue(uhd.detail.contains("4K"))
+
+        val fullHd = choices.first { it.height == 1012 }
+        assertEquals("1080p · H.264 · MP4", fullHd.label)
+        assertTrue(fullHd.detail.contains("Full HD"))
+
+        assertEquals(1440, standardHeight(1350))
+        assertEquals(800, standardHeight(800))
+    }
+
+    @Test
     fun `1080p H264 is recommended and merges with audio`() {
         val choices = summary().choices
 
         assertEquals("1080p · H.264 · MP4", choices.first().label)
         assertTrue(choices.first().recommended)
+        assertEquals("video", choices.first().kind)
         assertEquals("137+140", choices.first().formatSelector)
         assertEquals("mp4", choices.first().mergeTo)
         assertTrue(choices.first().detail.contains("Full HD"))
@@ -101,6 +133,7 @@ class FormatsTest {
         assertEquals(listOf(320, 192, 256, 0, 0), audio.filter { it.extractAudioFormat != null }.map { it.extractAudioBitrate })
         assertEquals(listOf("mp3", "mp3", "m4a", "flac", "wav"), audio.filter { it.extractAudioFormat != null }.map { it.extractAudioFormat })
         audio.forEach { assertEquals("https://media.example/140.m4a", it.audio?.url) }
+        audio.forEach { assertEquals("audio", it.kind) }
     }
 
     @Test

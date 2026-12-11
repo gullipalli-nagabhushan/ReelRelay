@@ -441,10 +441,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applySectionVisibility() {
+        val state = viewModel.state.value
+        val info = state.info
+        val hasCaptions = !info?.captions.isNullOrEmpty()
+        val showLyrics = selectedTab == TAB_AUDIO
+        val showSubtitles = selectedTab == TAB_VIDEO && hasCaptions
         binding.videoSection.isVisible = selectedTab == TAB_VIDEO
         binding.audioSection.isVisible = selectedTab == TAB_AUDIO
         binding.imagesSection.isVisible = selectedTab == TAB_IMAGES
-        binding.extrasSection.isVisible = selectedTab != TAB_IMAGES
+        // Lyrics are an audio companion and subtitles a video companion, so
+        // only the matching option is shown on each tab.
+        binding.extrasSection.isVisible = info != null && (showLyrics || showSubtitles)
+        binding.saveLyricsSwitch.isVisible = showLyrics
+        binding.saveSubtitlesSwitch.isVisible = showSubtitles
+        binding.subtitleOptions.isVisible = showSubtitles && state.saveSubtitles
     }
 
     /**
@@ -486,7 +496,8 @@ class MainActivity : AppCompatActivity() {
         binding.saveLyricsSwitch.isChecked = state.saveLyrics
         binding.saveSubtitlesSwitch.isChecked = state.saveSubtitles
         binding.saveSubtitlesSwitch.isEnabled = captions.isNotEmpty()
-        binding.subtitleOptions.isVisible = state.saveSubtitles && captions.isNotEmpty()
+        binding.subtitleOptions.isVisible =
+            selectedTab == TAB_VIDEO && state.saveSubtitles && captions.isNotEmpty()
         val formatId = if (state.subtitleFormat == "vtt") R.id.subtitleFormatVtt else R.id.subtitleFormatSrt
         if (binding.subtitleFormatGroup.checkedButtonId != formatId) {
             binding.subtitleFormatGroup.check(formatId)

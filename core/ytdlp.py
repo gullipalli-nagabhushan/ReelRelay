@@ -1364,7 +1364,27 @@ def _audio_for_container(info: dict[str, Any], container: str) -> dict[str, Any]
     return audio
 
 
+_STANDARD_HEIGHTS = (144, 240, 360, 480, 720, 1080, 1440, 2160, 4320)
+
+
+def _label_height(height: int) -> int:
+    """Snap an unusual source height to the quality tier viewers expect.
+
+    Some uploads are encoded at, for example, 3600x2026. YouTube then serves a
+    "4K" rendition that really is 2026 pixels high, and a 1012-pixel 1080p
+    rendition. The raw height still identifies the stream, but labels should
+    read 2160p/1080p instead of inventing 2026p. Distances larger than 8% are
+    left alone so cinematic crops keep their real short side.
+    """
+    if height <= 0:
+        return height
+    nearest = min(_STANDARD_HEIGHTS, key=lambda tier: abs(tier - height))
+    tolerance = max(8, height * 8 // 100)
+    return nearest if abs(nearest - height) <= tolerance else height
+
+
 def _quality_name(height: int) -> str:
+    label = _label_height(height)
     return {
         4320: "8K",
         2160: "4K",
@@ -1375,7 +1395,7 @@ def _quality_name(height: int) -> str:
         360: "SD",
         240: "Low",
         144: "Low",
-    }.get(height, f"{height}p")
+    }.get(label, f"{label}p")
 
 
 def _size_label(size: int | None) -> str:
@@ -1443,7 +1463,7 @@ def build_video_options(info: dict[str, Any]) -> list[dict[str, Any]]:
                     "id": f"v{height}-{family}-{container}",
                     "kind": "video",
                     "height": height,
-                    "quality": f"{height}p",
+                    "quality": f"{_label_height(height)}p",
                     "tier": _quality_name(height),
                     "fps": fps,
                     "container": container,
@@ -1496,7 +1516,7 @@ def build_video_options(info: dict[str, Any]) -> list[dict[str, Any]]:
                         "id": f"v{height}-progressive-{container}",
                         "kind": "video",
                         "height": height,
-                        "quality": f"{height}p",
+                        "quality": f"{_label_height(height)}p",
                         "tier": _quality_name(height),
                         "fps": fps,
                         "container": container,
@@ -1520,7 +1540,7 @@ def build_video_options(info: dict[str, Any]) -> list[dict[str, Any]]:
     # Mark one recommendation: 1080p H.264 MP4 when possible, else best ≤1080p.
     if options:
         def score(option: dict[str, Any]) -> tuple:
-            height = option["height"]
+            height = _label_height(option["height"])
             return (
                 0 if height == 1080 else 1 if height < 1080 else 2,
                 0 if option["container"] == "mp4" else 1,
@@ -2014,7 +2034,7 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
             "has_images": bool(public_images),
             "max_height": max_height,
             "max_quality": max_quality,
-            "has_4k": max_height >= 2160,
+            "has_4k": _label_height(max_height) >= 2160,
             "has_hdr": has_hdr,
             "has_60fps": has_60fps,
             "vertical": vertical,

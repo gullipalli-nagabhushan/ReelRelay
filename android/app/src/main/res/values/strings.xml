@@ -30,7 +30,7 @@
     <string name="video_note">MP4 / H.264 plays on almost every device. VP9 and AV1 give better quality per byte.</string>
     <string name="audio_note">Audio keeps the video title, channel and source link. MP3, FLAC and M4A also embed cover art.</string>
     <string name="extras_title">Companion files</string>
-    <string name="extras_note">Saved next to the media in Downloads/ReelRelay. Lyrics and subtitles are never mixed into the audio or burned into the video.</string>
+    <string name="extras_note">Lyrics are saved beside audio downloads; subtitles are saved beside video downloads. Neither is mixed into the media.</string>
     <string name="lyrics_toggle">Look up lyrics and save a .lrc file</string>
     <string name="subtitles_toggle">Save subtitles separately</string>
     <string name="subtitle_format_srt">SRT</string>

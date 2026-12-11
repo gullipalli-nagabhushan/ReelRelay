@@ -1235,28 +1235,8 @@ def build_plan(
             tags_override=tags,
         )
         plan.lyrics = lyrics.describe(lyrics.SOURCE_VIDEO)
-        if lyrics_sidecar:
-            # A video container stays untouched, but lyrics can still be saved
-            # as a companion file next to it.
-            result = resolve_lyrics(
-                info, tags, int(info.get("duration") or 0), use_ai=use_ai_lyrics
-            )
-            if result is not None and result.available:
-                plan.lrc_text = result.synced or result.plain
-                plan.lyrics_sidecar = True
-                plan.notes.append(
-                    "Lyrics are saved as a .lrc file next to the video."
-                )
-                plan.lyrics = lyrics.describe(
-                    result.source,
-                    text=result.plain,
-                    embedded=False,
-                    detail=result.label,
-                    synchronized=result.synchronized,
-                    sidecar=True,
-                )
-            elif result is not None:
-                plan.lyrics = lyrics.describe(result.source, detail=result.label)
+        # Companion lyrics belong to audio downloads. A video download keeps
+        # its own caption sidecar instead, so the two options stay distinct.
     elif kind == "image":
         plan = plan_image(
             info,
@@ -1282,12 +1262,12 @@ def build_plan(
     else:
         raise UnavailableError("Unknown download type.")
 
-    # Subtitles are not burned into either output, but a sidecar can be saved
-    # next to the media. Resolve the chosen language here so the confirmation
-    # dialog can show the exact file and the language picker stays in sync.
+    # Subtitles are not burned into the output, but a caption sidecar can be
+    # saved next to a video. Audio downloads keep the lyrics option instead,
+    # so an audio request can never unexpectedly fetch a subtitle track.
     plan.captions = caption_summary(info)
     plan.captions["options"] = subtitles.available(info)[:80]
-    if kind in ("video", "audio") and subtitle_format:
+    if kind == "video" and subtitle_format:
         fmt, code, name, automatic = _choose_subtitle(
             info, subtitle_lang, subtitle_format
         )

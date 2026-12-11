@@ -9,21 +9,25 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- Lyrics sidecars in the web and Android apps. An extras card above the format
-  tabs can save the resolved lyrics as a `.lrc` file next to the download, so
-  players that read timed lyrics can display them without touching the media
-  file. The sidecar uses the media's base name, follows a renamed download, and
-  works even when tag embedding is off or the container cannot hold lyrics (WAV,
-  video). On Android it is published beside the saved file in
-  `Downloads/ReelRelay`, and playlist downloads write one per entry.
-- Subtitle sidecars in the web and Android apps. Video links list their manual
-  and auto-generated captions by language, and one track can be saved as a
-  separate `.srt` or `.vtt` file next to the media. Caption URLs are fetched with
-  the page's headers so login-gated tracks work, WebVTT and JSON3 sources are
-  converted when SubRip is selected, and nothing is burned into the video. The
-  preview confirms the exact companion filename before the transfer starts.
+- Lyrics sidecars in the web and Android apps. The audio extras card can save
+  the resolved lyrics as a `.lrc` file next to an audio download, so players
+  that read timed lyrics can display them without touching the media file. The
+  sidecar uses the media's base name, follows a renamed download, and works even
+  when tag embedding is off or the container cannot hold lyrics (WAV). On
+  Android it is published beside the saved file in `Downloads/ReelRelay`, and
+  playlist downloads write one per entry.
+- Subtitle sidecars in the web and Android apps. The video extras card lists
+  manual and auto-generated captions by language, and one track can be saved as
+  a separate `.srt` or `.vtt` file next to the video. Caption URLs are fetched
+  with the page's headers so login-gated tracks work, WebVTT and JSON3 sources
+  are converted when SubRip is selected, and nothing is burned into the video.
+  The preview confirms the exact companion filename before the transfer starts.
   Caption codes are normalised to their base language, so Facebook's `hi_FB`
   track is listed as Hindi and fetched correctly.
+- The extras card now follows the active tab: lyrics are offered for audio
+  downloads and subtitles for video downloads, never mixed together. After a
+  transfer finishes, explicit **Save .lrc** and **Save subtitle** buttons remain
+  available in case the browser blocks the automatic companion download.
 - The Windows launcher now keeps ReelRelay running in the background. The
   desktop shortcut opens a console that streams the server log and live
   requests, with no "press Enter" prompt; closing that window leaves the app
@@ -198,6 +202,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Video quality labels now use the standard tier names even when a source is
+  encoded at an unusual size. A 3600x2026 upload no longer lists "2026p / 1350p
+  / 1012p / 676p"; the picker shows 2160p (4K), 1440p (2K), 1080p, 720p and so
+  on, on both the web page and the Android app. The real pixel height is still
+  used to select and download the stream, and heights more than 8% away from a
+  standard tier (for example cinematic 1920x800) keep their actual label.
 - Facebook reels whose muxed MP4s omit codec and dimension metadata now appear
   as playable progressive video instead of being dropped. Video and audio
   downloads for those links work again, audio profiles are extracted from the

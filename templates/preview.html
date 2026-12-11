@@ -148,49 +148,56 @@
         {% endif %}
 
         {% if media.audio_options or media.captions.has_any %}
-        <section class="extras-panel" aria-labelledby="extrasHeading">
+        <section class="extras-panel" id="extrasPanel" aria-labelledby="extrasHeading">
             <div class="extras-head">
                 <div>
                     <p class="section-kicker"><i class="bi bi-files"></i> Companion files</p>
-                    <h3 id="extrasHeading">Save lyrics and subtitles</h3>
+                    <h3 id="extrasHeading">Lyrics for audio, subtitles for video</h3>
                     <p class="extras-sub">
-                        Extra files are delivered next to the media — lyrics are never mixed into
-                        the audio and subtitles are never burned into the video.
+                        Audio downloads can bring a separate <strong>.lrc</strong> file; video
+                        downloads can bring a separate subtitle file. Nothing is mixed into the
+                        media or burned into the picture.
                     </p>
                 </div>
             </div>
             <div class="extras-body">
                 {% if media.audio_options %}
-                <label class="switch-row">
-                    <input type="checkbox" id="lyricsSidecar">
-                    <span class="switch-ui" aria-hidden="true"></span>
-                    <span>Save lyrics as <strong>.lrc</strong></span>
-                </label>
+                <div class="extras-group" id="lyricsExtras" hidden>
+                    <p class="extras-group-title">Audio downloads</p>
+                    <label class="switch-row">
+                        <input type="checkbox" id="lyricsSidecar">
+                        <span class="switch-ui" aria-hidden="true"></span>
+                        <span>Save lyrics as <strong>.lrc</strong></span>
+                    </label>
+                </div>
                 {% endif %}
                 {% if media.captions.has_any %}
-                <label class="switch-row">
-                    <input type="checkbox" id="saveSubtitles">
-                    <span class="switch-ui" aria-hidden="true"></span>
-                    <span>Save subtitles as a separate file</span>
-                </label>
-                <div class="extras-selects" id="subtitleExtras" hidden>
-                    <label for="subtitleLanguage">
-                        Language
-                        <select id="subtitleLanguage" class="form-select">
-                            {% for option in media.captions.options %}
-                            <option value="{{ option.code }}"{% if loop.first %} selected{% endif %}>
-                                {{ option.name }}{% if option.automatic %} (auto){% endif %}
-                            </option>
-                            {% endfor %}
-                        </select>
+                <div class="extras-group" id="subtitleExtrasGroup" hidden>
+                    <p class="extras-group-title">Video downloads</p>
+                    <label class="switch-row">
+                        <input type="checkbox" id="saveSubtitles">
+                        <span class="switch-ui" aria-hidden="true"></span>
+                        <span>Save subtitles as a separate file</span>
                     </label>
-                    <label for="subtitleFormat">
-                        Format
-                        <select id="subtitleFormat" class="form-select">
-                            <option value="srt" selected>SubRip (.srt)</option>
-                            <option value="vtt">WebVTT (.vtt)</option>
-                        </select>
-                    </label>
+                    <div class="extras-selects" id="subtitleExtras" hidden>
+                        <label for="subtitleLanguage">
+                            Language
+                            <select id="subtitleLanguage" class="form-select">
+                                {% for option in media.captions.options %}
+                                <option value="{{ option.code }}"{% if loop.first %} selected{% endif %}>
+                                    {{ option.name }}{% if option.automatic %} (auto){% endif %}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                        <label for="subtitleFormat">
+                            Format
+                            <select id="subtitleFormat" class="form-select">
+                                <option value="srt" selected>SubRip (.srt)</option>
+                                <option value="vtt">WebVTT (.vtt)</option>
+                            </select>
+                        </label>
+                    </div>
                 </div>
                 {% endif %}
             </div>
@@ -642,6 +649,17 @@
             <a id="downloadFallback" class="download-fallback" href="#" hidden>
                 Nothing happened? Start the download manually
             </a>
+            <div class="download-companions" id="downloadCompanions" hidden>
+                <p class="download-companions-title">Companion files</p>
+                <div class="download-companions-actions">
+                    <a id="downloadLrc" class="btn btn-soft" href="#" hidden>
+                        <i class="bi bi-music-note-beamed"></i> Save .lrc
+                    </a>
+                    <a id="downloadSubtitle" class="btn btn-soft" href="#" hidden>
+                        <i class="bi bi-badge-cc"></i> Save subtitle
+                    </a>
+                </div>
+            </div>
             <div class="download-actions">
                 <a id="downloadSave" class="btn btn-soft" href="#" hidden>
                     <i class="bi bi-download"></i> Save again
@@ -721,6 +739,9 @@
         const speedEl = document.getElementById('downloadSpeed');
         const fallbackEl = document.getElementById('downloadFallback');
         const saveEl = document.getElementById('downloadSave');
+        const companionsEl = document.getElementById('downloadCompanions');
+        const lrcSaveEl = document.getElementById('downloadLrc');
+        const subtitleSaveEl = document.getElementById('downloadSubtitle');
         const dismissBtn = document.getElementById('downloadDismiss');
         const confirmEl = document.getElementById('downloadConfirm');
         const confirmTitle = document.getElementById('confirmTitle');
@@ -743,6 +764,9 @@
         const subtitleLanguage = document.getElementById('subtitleLanguage');
         const subtitleFormat = document.getElementById('subtitleFormat');
         const subtitleExtras = document.getElementById('subtitleExtras');
+        const extrasPanel = document.getElementById('extrasPanel');
+        const lyricsExtrasGroup = document.getElementById('lyricsExtras');
+        const subtitleExtrasGroup = document.getElementById('subtitleExtrasGroup');
         const player = document.getElementById('inlinePreview');
         const previewFallback = document.getElementById('previewFallback');
         const lyricsCache = new Map();
@@ -762,6 +786,8 @@
         let downloadUrl = null;
         let lrcUrl = null;
         let subtitleUrl = null;
+        let lrcName = '';
+        let subtitleName = '';
         let lrcSuffix = '';
         let subtitleSuffix = '';
         let preparedParams = null;
@@ -995,11 +1021,16 @@
             if (etaEl) etaEl.textContent = 'estimating…';
             if (fallbackEl) fallbackEl.hidden = true;
             if (saveEl) saveEl.hidden = true;
+            if (companionsEl) companionsEl.hidden = true;
+            if (lrcSaveEl) lrcSaveEl.hidden = true;
+            if (subtitleSaveEl) subtitleSaveEl.hidden = true;
             busy = false;
             token = null;
             downloadUrl = null;
             lrcUrl = null;
             subtitleUrl = null;
+            lrcName = '';
+            subtitleName = '';
             lrcSuffix = '';
             subtitleSuffix = '';
             preparedParams = null;
@@ -1036,6 +1067,9 @@
             if (etaEl) etaEl.textContent = 'estimating…';
             if (fallbackEl) fallbackEl.hidden = true;
             if (saveEl) saveEl.hidden = true;
+            if (companionsEl) companionsEl.hidden = true;
+            if (lrcSaveEl) lrcSaveEl.hidden = true;
+            if (subtitleSaveEl) subtitleSaveEl.hidden = true;
             setProgress(null);
 
             if (clockTimer) clearInterval(clockTimer);
@@ -1057,6 +1091,8 @@
             downloadUrl = data && data.download_url ? data.download_url : null;
             lrcUrl = data && data.lrc_url ? data.lrc_url : null;
             subtitleUrl = data && data.subtitle_url ? data.subtitle_url : null;
+            lrcName = plan.lrc_filename || 'lyrics.lrc';
+            subtitleName = plan.subtitle_filename || 'subtitles.srt';
             // Companion filenames follow the media name, so a rename in this
             // dialog must also reach the .lrc/subtitle URLs.
             lrcSuffix = plan.lyrics_sidecar ? '.lrc' : '';
@@ -1116,14 +1152,14 @@
                 confirmLyricsRow.hidden = true;
             }
 
-            if ((plan.kind === 'video' || plan.kind === 'audio') && confirmCaptionsRow) {
+            if (plan.kind === 'video' && confirmCaptionsRow) {
                 let captionText = captions.label || 'No subtitles or captions found.';
                 if (plan.subtitle && plan.subtitle_filename) {
                     captionText += ' Saving ' + plan.subtitle_filename + ' separately.';
-                } else if (plan.kind === 'video' && captions.has_any) {
+                } else if (captions.has_any) {
                     captionText += ' The video is downloaded as-is; captions are not burned in.';
                 }
-                const wanted = Boolean(plan.subtitle) || (plan.kind === 'video' && Boolean(captions.has_any));
+                const wanted = Boolean(plan.subtitle) || Boolean(captions.has_any);
                 setConfirmFact(
                     confirmCaptionsRow,
                     confirmCaptionsText,
@@ -1199,9 +1235,15 @@
             if (subtitleUrl) {
                 setTimeout(() => triggerDownload(subtitleUrl, true), 1500);
             }
-            if (lrcUrl || subtitleUrl) {
+            if (lrcUrl) {
                 window.ReelRelay.toast(
-                    'Companion lyrics/subtitle file(s) will download separately.',
+                    'Lyrics will download separately as a .lrc file.',
+                    'info',
+                    6000
+                );
+            } else if (subtitleUrl) {
+                window.ReelRelay.toast(
+                    'Subtitles will download separately as a companion file.',
                     'info',
                     6000
                 );
@@ -1287,17 +1329,16 @@
                 params.set('ai_tags', aiTags && aiTags.checked ? '1' : '0');
             }
 
-            if (button.dataset.kind !== 'image') {
-                if (lyricsSidecarToggle && lyricsSidecarToggle.checked) {
-                    params.set('lyrics_sidecar', '1');
-                }
-                if (
-                    saveSubtitlesToggle && saveSubtitlesToggle.checked &&
-                    subtitleLanguage && subtitleLanguage.value
-                ) {
-                    params.set('subtitle', subtitleFormat ? subtitleFormat.value : 'srt');
-                    params.set('subtitle_lang', subtitleLanguage.value);
-                }
+            if (button.dataset.kind === 'audio' && lyricsSidecarToggle && lyricsSidecarToggle.checked) {
+                params.set('lyrics_sidecar', '1');
+            }
+            if (
+                button.dataset.kind === 'video' &&
+                saveSubtitlesToggle && saveSubtitlesToggle.checked &&
+                subtitleLanguage && subtitleLanguage.value
+            ) {
+                params.set('subtitle', subtitleFormat ? subtitleFormat.value : 'srt');
+                params.set('subtitle_lang', subtitleLanguage.value);
             }
             return params;
         }
@@ -1384,6 +1425,30 @@
             }
         }
 
+        function showCompanionSaves() {
+            const hasLrc = Boolean(lrcUrl);
+            const hasSubtitle = Boolean(subtitleUrl);
+            if (companionsEl) {
+                companionsEl.hidden = !(hasLrc || hasSubtitle);
+            }
+            if (lrcSaveEl) {
+                lrcSaveEl.hidden = !hasLrc;
+                if (hasLrc) {
+                    lrcSaveEl.href = lrcUrl;
+                    lrcSaveEl.download = '';
+                    lrcSaveEl.title = lrcName;
+                }
+            }
+            if (subtitleSaveEl) {
+                subtitleSaveEl.hidden = !hasSubtitle;
+                if (hasSubtitle) {
+                    subtitleSaveEl.href = subtitleUrl;
+                    subtitleSaveEl.download = '';
+                    subtitleSaveEl.title = subtitleName;
+                }
+            }
+        }
+
         function finishSuccess(data) {
             clearTimers();
             setProgress(100);
@@ -1391,7 +1456,7 @@
             if (eyebrowEl) eyebrowEl.innerHTML = '<i class="bi bi-check-circle"></i> Download complete';
             if (titleEl) titleEl.textContent = (data && data.filename) || (lastButton && lastButton.dataset.label) || 'Download complete';
             if (detailEl) detailEl.textContent = lrcUrl || subtitleUrl
-                ? 'Saved to your downloads folder. Companion lyrics/subtitle files download separately. ReelRelay kept no copy.'
+                ? 'Saved to your downloads folder. If a companion file did not appear, save it with the buttons below.'
                 : 'Saved to your downloads folder. ReelRelay kept no copy.';
             if (percentEl) percentEl.textContent = '100%';
             if (speedEl) speedEl.textContent = 'Done';
@@ -1406,6 +1471,7 @@
                 saveEl.href = downloadUrl;
                 saveEl.hidden = false;
             }
+            showCompanionSaves();
             if (lastButton) {
                 lastButton.disabled = false;
                 lastButton.classList.remove('is-loading');
@@ -1519,14 +1585,39 @@
         if (aiLyricsToggle) aiLyricsToggle.addEventListener('change', requestAiLyrics);
         if (aiTagsToggle) aiTagsToggle.addEventListener('change', requestAiTags);
 
-        // The language/format pickers only matter once subtitles are enabled.
+        // Lyrics belong to audio downloads, subtitles to video downloads. The
+        // panel follows the active tab so the two companion options never
+        // compete with each other.
+        const activeDownloadTab = () => {
+            const active = document.querySelector('#downloadTabs .nav-link.active');
+            return active ? active.id : '';
+        };
         const syncSubtitleExtras = () => {
+            const tab = activeDownloadTab();
+            const videoActive = tab === 'videoTabButton' || !tab;
             if (subtitleExtras) {
-                subtitleExtras.hidden = !(saveSubtitlesToggle && saveSubtitlesToggle.checked);
+                subtitleExtras.hidden = !(
+                    videoActive && saveSubtitlesToggle && saveSubtitlesToggle.checked
+                );
             }
         };
+        const syncExtrasForTab = () => {
+            const tab = activeDownloadTab();
+            const audio = tab === 'audioTabButton';
+            const video = tab === 'videoTabButton';
+            const images = tab === 'imagesTabButton';
+            if (lyricsExtrasGroup) lyricsExtrasGroup.hidden = !(audio || !tab);
+            if (subtitleExtrasGroup) subtitleExtrasGroup.hidden = !(video || !tab);
+            if (extrasPanel) {
+                extrasPanel.hidden = images || (!audio && !video && Boolean(tab));
+            }
+            syncSubtitleExtras();
+        };
+        document.querySelectorAll('#downloadTabs [data-bs-toggle="pill"]').forEach((tab) => {
+            tab.addEventListener('shown.bs.tab', syncExtrasForTab);
+        });
         if (saveSubtitlesToggle) saveSubtitlesToggle.addEventListener('change', syncSubtitleExtras);
-        syncSubtitleExtras();
+        syncExtrasForTab();
 
         if (player) {
             player.addEventListener('error', () => {
