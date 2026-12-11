@@ -20,6 +20,26 @@ import java.io.File
 import java.util.Locale
 
 /**
+ * Extra companion files requested with a download.
+ *
+ * Lyrics are only looked up when [saveLyrics] is true, so a normal download
+ * never makes a lyrics request. A caption is only fetched when the user picked
+ * one in the extras card.
+ */
+data class DownloadExtras(
+    val saveLyrics: Boolean = false,
+    val subtitle: MediaCaption? = null,
+    val subtitleFormat: String = "srt",
+    val subtitleHeaders: Map<String, String> = emptyMap(),
+)
+
+/** Finished media plus any `.lrc`/subtitle files produced beside it. */
+data class DownloadResult(
+    val media: File,
+    val sidecars: List<File> = emptyList(),
+)
+
+/**
  * Runs yt-dlp on the device and returns the produced file.
  *
  * The download is written to app-private cache first, then [MediaPublisher]
@@ -37,8 +57,9 @@ class DownloadRepository(private val context: Context) {
         meta: AudioMeta? = null,
         settings: DownloadSettings = DownloadSettings(),
         fileName: String? = null,
+        extras: DownloadExtras = DownloadExtras(),
         onProgress: (Float, Long, String) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
+    ): DownloadResult = withContext(Dispatchers.IO) {
         val workDir = File(context.cacheDir, "reelrelay-$processId")
         if (!workDir.exists() && !workDir.mkdirs()) {
             throw IllegalStateException("Could not create a temporary download folder.")
@@ -49,47 +70,120 @@ class DownloadRepository(private val context: Context) {
         // One monotonic reporter for both paths: the bar never walks backwards,
         // even when the accelerated attempt fails and yt-dlp takes over.
         val progress = ProgressSink(onProgress)
+        // Resolve lyrics before tagging, so MP3/FLAC/M4A receive the text in the
+        // same rewrite as the rest of the tags. The lookup is explicit and
+        // failure only means "no lyrics".
+        val effectiveMeta = if (meta != null && extras.saveLyrics) {
+            progress.report(0f, 0L, "Looking up lyrics…")
+            val result = runCatching {
+                Lyrics.resolve(
+                    meta.title,
+                    meta.artist,
+                    meta.album,
+                    meta.durationSeconds,
+                    meta.description,
+                )
+            }.getOrDefault(Lyrics.Result(Lyrics.Source.ERROR))
+            meta.copy(
+                lyrics = result.plain,
+                syncedLyrics = result.synced,
+            )
+        } else {
+            meta
+        }
         try {
-            val accelerated = if (!settings.parallelDownloads) {
-                null
-            } else {
-                try {
-                    ParallelDownload.download(
-                        context,
-                        baseName,
-                        choice,
-                        workDir,
-                        settings,
-                        progress::report,
-                    )
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (t: Throwable) {
-                    Log.i(TAG, "Parallel download unavailable, falling back to yt-dlp", t)
+            val media = try {
+                val accelerated = if (!settings.parallelDownloads) {
                     null
-                }
-            }
-            if (accelerated != null && accelerated.isFile && accelerated.length() > 0L) {
-                // Tags and artwork are always added here, never by the path that
-                // produced the file: an accelerated download and a yt-dlp
-                // download of the same song must be byte-compatible in metadata.
-                val finished = if (meta != null && isAudioFile(accelerated)) {
-                    finalizeAudio(meta, workDir, accelerated, progress)
                 } else {
-                    accelerated
+                    try {
+                        ParallelDownload.download(
+                            context,
+                            baseName,
+                            choice,
+                            workDir,
+                            settings,
+                            progress::report,
+                        )
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (t: Throwable) {
+                        Log.i(TAG, "Parallel download unavailable, falling back to yt-dlp", t)
+                        null
+                    }
                 }
-                progress.report(99f, 0L, "Finishing ${finished.name}…")
-                return@withContext finished
+                if (accelerated != null && accelerated.isFile && accelerated.length() > 0L) {
+                    // Tags and artwork are always added here, never by the path
+                    // that produced the file: an accelerated download and a
+                    // yt-dlp download of the same song must be byte-compatible
+                    // in metadata.
+                    if (effectiveMeta != null && isAudioFile(accelerated)) {
+                        finalizeAudio(effectiveMeta, workDir, accelerated, progress)
+                    } else {
+                        accelerated
+                    }
+                } else {
+                    accelerated?.delete()
+                    workDir.listFiles()?.forEach { it.delete() }
+                    progress.beginFallback()
+                    runYtDlp(
+                        url, choice, workDir, processId, cookiesPath,
+                        effectiveMeta, baseName, progress,
+                    )
+                }
+            } catch (t: Throwable) {
+                workDir.deleteRecursively()
+                throw t
             }
-            accelerated?.delete()
-            workDir.listFiles()?.forEach { it.delete() }
-            progress.beginFallback()
-            runYtDlp(url, choice, workDir, processId, cookiesPath, meta, baseName, progress)
+            val sidecars = writeSidecars(media, effectiveMeta, extras, progress)
+            progress.report(99f, 0L, "Finishing ${media.name}…")
+            DownloadResult(media, sidecars)
         } catch (t: Throwable) {
             workDir.deleteRecursively()
             throw t
         }
     }
+
+    /**
+     * Writes the optional `.lrc` and subtitle files next to [media].
+     *
+     * Nothing is invented: a sidecar appears only when the user asked for it
+     * and a real lyrics/caption source produced text.
+     */
+    private fun writeSidecars(
+        media: File,
+        meta: AudioMeta?,
+        extras: DownloadExtras,
+        progress: ProgressSink,
+    ): List<File> {
+        val files = ArrayList<File>()
+        val workDir = media.parentFile ?: return files
+        val stem = media.nameWithoutExtension
+        if (extras.saveLyrics && meta != null) {
+            val lrc = meta.syncedLyrics.ifBlank { meta.lyrics }
+            if (lrc.isNotBlank()) {
+                progress.report(99f, 0L, "Saving lyrics…")
+                val file = File(workDir, "$stem.lrc")
+                runCatching { file.writeText(lrc, Charsets.UTF_8) }
+                    .onSuccess { files += file }
+            }
+        }
+        val caption = extras.subtitle
+        if (caption != null) {
+            progress.report(99f, 0L, "Saving subtitles…")
+            val format = if (extras.subtitleFormat == "vtt") "vtt" else "srt"
+            val text = runCatching {
+                SubtitleFetch.fetch(caption, extras.subtitleHeaders, format)
+            }.getOrNull().orEmpty()
+            if (text.isNotBlank()) {
+                val file = File(workDir, "$stem.${caption.code}.$format")
+                runCatching { file.writeText(text, Charsets.UTF_8) }
+                    .onSuccess { files += file }
+            }
+        }
+        return files
+    }
+
 
     /**
      * Enumerates a playlist without downloading anything.
@@ -464,6 +558,7 @@ object MediaPublisher {
         "png" -> "image/png"
         "webp" -> "image/webp"
         "gif" -> "image/gif"
+        "lrc", "srt", "vtt" -> "text/plain"
         else -> "application/octet-stream"
     }
 

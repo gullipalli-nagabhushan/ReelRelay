@@ -147,6 +147,56 @@
         </div>
         {% endif %}
 
+        {% if media.audio_options or media.captions.has_any %}
+        <section class="extras-panel" aria-labelledby="extrasHeading">
+            <div class="extras-head">
+                <div>
+                    <p class="section-kicker"><i class="bi bi-files"></i> Companion files</p>
+                    <h3 id="extrasHeading">Save lyrics and subtitles</h3>
+                    <p class="extras-sub">
+                        Extra files are delivered next to the media — lyrics are never mixed into
+                        the audio and subtitles are never burned into the video.
+                    </p>
+                </div>
+            </div>
+            <div class="extras-body">
+                {% if media.audio_options %}
+                <label class="switch-row">
+                    <input type="checkbox" id="lyricsSidecar">
+                    <span class="switch-ui" aria-hidden="true"></span>
+                    <span>Save lyrics as <strong>.lrc</strong></span>
+                </label>
+                {% endif %}
+                {% if media.captions.has_any %}
+                <label class="switch-row">
+                    <input type="checkbox" id="saveSubtitles">
+                    <span class="switch-ui" aria-hidden="true"></span>
+                    <span>Save subtitles as a separate file</span>
+                </label>
+                <div class="extras-selects" id="subtitleExtras" hidden>
+                    <label for="subtitleLanguage">
+                        Language
+                        <select id="subtitleLanguage" class="form-select">
+                            {% for option in media.captions.options %}
+                            <option value="{{ option.code }}"{% if loop.first %} selected{% endif %}>
+                                {{ option.name }}{% if option.automatic %} (auto){% endif %}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    <label for="subtitleFormat">
+                        Format
+                        <select id="subtitleFormat" class="form-select">
+                            <option value="srt" selected>SubRip (.srt)</option>
+                            <option value="vtt">WebVTT (.vtt)</option>
+                        </select>
+                    </label>
+                </div>
+                {% endif %}
+            </div>
+        </section>
+        {% endif %}
+
         {% set active_tab = 'video' if media.video_options else ('audio' if media.audio_options else 'images') %}
         <ul class="nav nav-pills download-tabs" id="downloadTabs" role="tablist">
             {% if media.video_options %}
@@ -688,6 +738,11 @@
         const aiLyricsToggle = document.getElementById('aiLyrics');
         const aiTagsToggle = document.getElementById('aiTags');
         const aiStatus = document.getElementById('aiStatus');
+        const lyricsSidecarToggle = document.getElementById('lyricsSidecar');
+        const saveSubtitlesToggle = document.getElementById('saveSubtitles');
+        const subtitleLanguage = document.getElementById('subtitleLanguage');
+        const subtitleFormat = document.getElementById('subtitleFormat');
+        const subtitleExtras = document.getElementById('subtitleExtras');
         const player = document.getElementById('inlinePreview');
         const previewFallback = document.getElementById('previewFallback');
         const lyricsCache = new Map();
@@ -705,6 +760,10 @@
         let lastButton = null;
         let token = null;
         let downloadUrl = null;
+        let lrcUrl = null;
+        let subtitleUrl = null;
+        let lrcSuffix = '';
+        let subtitleSuffix = '';
         let preparedParams = null;
         let preparedBaseName = '';
         let pollTimer = null;
@@ -939,6 +998,10 @@
             busy = false;
             token = null;
             downloadUrl = null;
+            lrcUrl = null;
+            subtitleUrl = null;
+            lrcSuffix = '';
+            subtitleSuffix = '';
             preparedParams = null;
             preparedBaseName = '';
             if (confirmFilename) confirmFilename.value = '';
@@ -992,6 +1055,14 @@
         function showConfirm(data, button) {
             const plan = (data && data.plan) || {};
             downloadUrl = data && data.download_url ? data.download_url : null;
+            lrcUrl = data && data.lrc_url ? data.lrc_url : null;
+            subtitleUrl = data && data.subtitle_url ? data.subtitle_url : null;
+            // Companion filenames follow the media name, so a rename in this
+            // dialog must also reach the .lrc/subtitle URLs.
+            lrcSuffix = plan.lyrics_sidecar ? '.lrc' : '';
+            subtitleSuffix = plan.subtitle && plan.subtitle_lang && plan.subtitle_format
+                ? '.' + plan.subtitle_lang + '.' + plan.subtitle_format
+                : '';
             if (!downloadUrl || !overlay) return false;
 
             lastButton = button;
@@ -1034,26 +1105,30 @@
             const lyrics = plan.lyrics || {};
             const captions = plan.captions || {};
             if (plan.kind === 'audio' && confirmLyricsRow) {
+                let lyricsText = lyrics.label || 'Lyrics status is unknown.';
                 setConfirmFact(
                     confirmLyricsRow,
                     confirmLyricsText,
-                    lyrics.label || 'Lyrics status is unknown.',
-                    Boolean(lyrics.embedded)
+                    lyricsText,
+                    Boolean(lyrics.embedded || plan.lyrics_sidecar)
                 );
             } else if (confirmLyricsRow) {
                 confirmLyricsRow.hidden = true;
             }
 
-            if (plan.kind === 'video' && confirmCaptionsRow) {
+            if ((plan.kind === 'video' || plan.kind === 'audio') && confirmCaptionsRow) {
                 let captionText = captions.label || 'No subtitles or captions found.';
-                if (captions.has_any) {
+                if (plan.subtitle && plan.subtitle_filename) {
+                    captionText += ' Saving ' + plan.subtitle_filename + ' separately.';
+                } else if (plan.kind === 'video' && captions.has_any) {
                     captionText += ' The video is downloaded as-is; captions are not burned in.';
                 }
+                const wanted = Boolean(plan.subtitle) || (plan.kind === 'video' && Boolean(captions.has_any));
                 setConfirmFact(
                     confirmCaptionsRow,
                     confirmCaptionsText,
                     captionText,
-                    Boolean(captions.has_any)
+                    wanted
                 );
             } else if (confirmCaptionsRow) {
                 confirmCaptionsRow.hidden = true;
@@ -1076,6 +1151,14 @@
             return true;
         }
 
+        function renameSidecar(url, typed, suffix) {
+            if (!url || !typed || !suffix) return url;
+            const target = new URL(url, window.location.origin);
+            const stem = typed.replace(/\.[^./\\]+$/, '');
+            target.searchParams.set('filename', stem + suffix);
+            return target.pathname + '?' + target.searchParams.toString();
+        }
+
         function beginDownload() {
             if (!downloadUrl || !lastButton) {
                 hideOverlay();
@@ -1088,6 +1171,8 @@
                 const typed = confirmFilename ? confirmFilename.value.trim() : '';
                 if (typed && typed !== preparedBaseName) {
                     preparedParams.set('filename', typed);
+                    lrcUrl = renameSidecar(lrcUrl, typed, lrcSuffix);
+                    subtitleUrl = renameSidecar(subtitleUrl, typed, subtitleSuffix);
                 } else {
                     preparedParams.delete('filename');
                 }
@@ -1105,6 +1190,22 @@
                 fallbackEl.hidden = false;
             }
             triggerDownload(downloadUrl);
+            // Sidecars are separate downloads so the audio/video container stays
+            // untouched. Small delays keep the browser from cancelling one of
+            // the parallel saves; Chrome may ask once to allow multiple files.
+            if (lrcUrl) {
+                setTimeout(() => triggerDownload(lrcUrl, true), 700);
+            }
+            if (subtitleUrl) {
+                setTimeout(() => triggerDownload(subtitleUrl, true), 1500);
+            }
+            if (lrcUrl || subtitleUrl) {
+                window.ReelRelay.toast(
+                    'Companion lyrics/subtitle file(s) will download separately.',
+                    'info',
+                    6000
+                );
+            }
             pollProgress();
         }
 
@@ -1185,10 +1286,23 @@
                 params.set('ai_lyrics', aiLyrics && aiLyrics.checked ? '1' : '0');
                 params.set('ai_tags', aiTags && aiTags.checked ? '1' : '0');
             }
+
+            if (button.dataset.kind !== 'image') {
+                if (lyricsSidecarToggle && lyricsSidecarToggle.checked) {
+                    params.set('lyrics_sidecar', '1');
+                }
+                if (
+                    saveSubtitlesToggle && saveSubtitlesToggle.checked &&
+                    subtitleLanguage && subtitleLanguage.value
+                ) {
+                    params.set('subtitle', subtitleFormat ? subtitleFormat.value : 'srt');
+                    params.set('subtitle_lang', subtitleLanguage.value);
+                }
+            }
             return params;
         }
 
-        function triggerDownload(url) {
+        function triggerDownload(url, asFile = false) {
             // A plain same-origin navigation is the most reliable way to start
             // a download: it stays inside the click's user gesture and lets the
             // server's Content-Disposition name the file. On success the page
@@ -1196,6 +1310,10 @@
             const anchor = document.createElement('a');
             anchor.href = url;
             anchor.rel = 'noopener';
+            // `download` forces a file for the small sidecar responses too, so a
+            // late 404 (lyrics vanished between prepare and save) can never
+            // replace the page with a JSON error.
+            if (asFile) anchor.download = '';
             anchor.style.display = 'none';
             document.body.appendChild(anchor);
             anchor.click();
@@ -1272,7 +1390,9 @@
             if (overlay) overlay.classList.add('is-done');
             if (eyebrowEl) eyebrowEl.innerHTML = '<i class="bi bi-check-circle"></i> Download complete';
             if (titleEl) titleEl.textContent = (data && data.filename) || (lastButton && lastButton.dataset.label) || 'Download complete';
-            if (detailEl) detailEl.textContent = 'Saved to your downloads folder. ReelRelay kept no copy.';
+            if (detailEl) detailEl.textContent = lrcUrl || subtitleUrl
+                ? 'Saved to your downloads folder. Companion lyrics/subtitle files download separately. ReelRelay kept no copy.'
+                : 'Saved to your downloads folder. ReelRelay kept no copy.';
             if (percentEl) percentEl.textContent = '100%';
             if (speedEl) speedEl.textContent = 'Done';
             if (sizeEl && data) {
@@ -1398,6 +1518,15 @@
         if (confirmCancel) confirmCancel.addEventListener('click', hideOverlay);
         if (aiLyricsToggle) aiLyricsToggle.addEventListener('change', requestAiLyrics);
         if (aiTagsToggle) aiTagsToggle.addEventListener('change', requestAiTags);
+
+        // The language/format pickers only matter once subtitles are enabled.
+        const syncSubtitleExtras = () => {
+            if (subtitleExtras) {
+                subtitleExtras.hidden = !(saveSubtitlesToggle && saveSubtitlesToggle.checked);
+            }
+        };
+        if (saveSubtitlesToggle) saveSubtitlesToggle.addEventListener('change', syncSubtitleExtras);
+        syncSubtitleExtras();
 
         if (player) {
             player.addEventListener('error', () => {

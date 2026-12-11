@@ -124,6 +124,71 @@ def test_progressive_video_is_relayed(progressive_info: dict, ffmpeg_enabled: No
     assert plan.platform == "instagram"
 
 
+def opaque_facebook_info() -> dict:
+    """A Facebook reel with muxed files but no codec/dimension metadata."""
+    return {
+        "id": "2788213044884373",
+        "_video_id": "2788213044884373",
+        "_platform": "facebook",
+        "_source_url": "https://www.facebook.com/reel/2788213044884373",
+        "title": "Funny animals",
+        "uploader": "Creator",
+        "duration": 123,
+        "webpage_url": "https://www.facebook.com/reel/2788213044884373",
+        "formats": [
+            {
+                "format_id": "sd",
+                "format": "sd - unknown",
+                "ext": "mp4",
+                "protocol": "https",
+                "url": "https://video.example/sd.mp4",
+            },
+            {
+                "format_id": "hd",
+                "format": "hd - unknown",
+                "ext": "mp4",
+                "protocol": "https",
+                "url": "https://video.example/hd.mp4",
+            },
+        ],
+        "http_headers": {"User-Agent": "Mozilla/5.0 test"},
+    }
+
+
+def test_facebook_opaque_progressive_files_are_offered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "FFMPEG_OK", True)
+    monkeypatch.setattr(config, "FFMPEG", "ffmpeg")
+    info = opaque_facebook_info()
+
+    options = build_video_options(info)
+    by_id = {option["id"]: option for option in options}
+
+    assert by_id["v720-progressive-mp4"]["format_id"] == "hd"
+    assert by_id["v720-progressive-mp4"]["has_audio"] is True
+    assert by_id["v360-progressive-mp4"]["format_id"] == "sd"
+    assert by_id["v720-progressive-mp4"]["recommended"] is True
+
+    audio = {option["profile"]: option for option in build_audio_options(info)}
+    assert "original" not in audio
+    assert audio["mp3_320"]["from_video"] is True
+
+    plan = build_plan(info, kind="video", option_id="v720-progressive-mp4")
+    assert plan.mode == "relay"
+    assert plan.stream_url == "https://video.example/hd.mp4"
+    assert plan.filename.endswith("[720p].mp4")
+
+
+def test_facebook_opaque_progressive_can_extract_audio() -> None:
+    plan = build_plan(opaque_facebook_info(), kind="audio", profile="mp3_320")
+
+    assert plan.mode == "audio"
+    assert plan.audio_format is not None
+    assert plan.audio_format["format_id"] == "hd"
+    assert any("extracted from the video" in note.lower() for note in plan.notes)
+
+
 def test_cover_candidates_do_not_invent_youtube_urls(progressive_info: dict) -> None:
     urls = cover_candidates(progressive_info)
 

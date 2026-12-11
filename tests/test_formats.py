@@ -287,6 +287,122 @@ def test_plan_audio_reports_when_tags_are_off(
     assert "lyrics" not in plan.tags
 
 
+def test_plan_video_can_save_a_subtitle_sidecar(
+    sample_info: dict, ffmpeg_enabled: None
+) -> None:
+    sample_info["subtitles"] = {
+        "en": [{"ext": "vtt", "url": "https://example.test/en.vtt"}]
+    }
+    sample_info["automatic_captions"] = {
+        "hi": [{"ext": "vtt", "url": "https://example.test/hi.vtt"}]
+    }
+
+    plan = build_plan(
+        sample_info,
+        kind="video",
+        option_id="v1080-h264-mp4",
+        subtitle_format="vtt",
+        subtitle_lang="hi",
+    )
+
+    summary = plan.summary()
+    assert summary["subtitle"] is True
+    assert summary["subtitle_lang"] == "hi"
+    assert summary["subtitle_format"] == "vtt"
+    assert summary["subtitle_filename"].endswith(".hi.vtt")
+    assert plan.subtitle_automatic is True
+
+
+def test_plan_ignores_an_unknown_subtitle_language(
+    sample_info: dict, ffmpeg_enabled: None
+) -> None:
+    sample_info["subtitles"] = {
+        "en": [{"ext": "vtt", "url": "https://example.test/en.vtt"}]
+    }
+
+    plan = build_plan(
+        sample_info,
+        kind="video",
+        option_id="v1080-h264-mp4",
+        subtitle_format="srt",
+        subtitle_lang="ja",
+    )
+
+    assert plan.summary()["subtitle"] is False
+
+
+def test_plan_audio_saves_lrc_next_to_the_audio(
+    sample_info: dict, ffmpeg_enabled: None
+) -> None:
+    sample_info["description"] = (
+        "Lyrics:\n"
+        "[Verse 1]\n"
+        "We're no strangers to love\n"
+        "You know the rules and so do I\n"
+        "A full commitment's what I'm thinking of\n"
+    )
+
+    plan = build_plan(
+        sample_info, kind="audio", profile="mp3_320", lyrics_sidecar=True
+    )
+
+    summary = plan.summary()
+    assert plan.lyrics_sidecar is True
+    assert plan.lrc_text.startswith("[Verse 1]")
+    assert summary["lyrics_sidecar"] is True
+    assert summary["lrc_filename"].endswith(".lrc")
+    assert "lrc file" in summary["lyrics"]["label"].lower()
+    # The audio keeps its own embedded copy; the sidecar is additional.
+    assert plan.tags["lyrics"].startswith("[Verse 1]")
+
+
+def test_plan_original_audio_can_save_lrc_without_touching_the_stream(
+    sample_info: dict,
+) -> None:
+    sample_info["description"] = (
+        "Lyrics:\n"
+        "[Verse 1]\n"
+        "We're no strangers to love\n"
+        "You know the rules and so do I\n"
+        "A full commitment's what I'm thinking of\n"
+    )
+
+    plan = build_plan(
+        sample_info,
+        kind="audio",
+        profile="original",
+        format_id="140",
+        lyrics_sidecar=True,
+    )
+
+    summary = plan.summary()
+    assert summary["lyrics_sidecar"] is True
+    assert summary["lrc_filename"].endswith(".lrc")
+    assert plan.mode == "relay"
+    assert plan.lyrics["embedded"] is False
+    assert plan.lyrics["sidecar"] is True
+
+
+def test_wav_can_save_lrc_even_though_it_cannot_embed_lyrics(
+    sample_info: dict, ffmpeg_enabled: None
+) -> None:
+    sample_info["description"] = (
+        "Lyrics:\n"
+        "[Verse 1]\n"
+        "We're no strangers to love\n"
+        "You know the rules and so do I\n"
+        "A full commitment's what I'm thinking of\n"
+    )
+
+    plan = build_plan(
+        sample_info, kind="audio", profile="wav", lyrics_sidecar=True
+    )
+
+    assert "lyrics" not in plan.tags
+    assert plan.summary()["lyrics_sidecar"] is True
+    assert plan.lyrics["embedded"] is False
+
+
 def test_plan_reports_subtitles_for_video(
     sample_info: dict, ffmpeg_enabled: None
 ) -> None:

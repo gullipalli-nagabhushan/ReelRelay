@@ -104,7 +104,13 @@ object FfmpegRunner {
         args += listOf("-map_metadata", "-1")
         if (target in TAGGED_CONTAINERS) {
             for ((key, value) in tags) {
-                val cleaned = cleanTag(value)
+                // Lyrics keep their line breaks; every other tag is a single
+                // line, so cleanTag may safely flatten whitespace there.
+                val cleaned = if (key.lowercase() == "lyrics") {
+                    value.trim().take(15_000)
+                } else {
+                    cleanTag(value)
+                }
                 if (cleaned.isNotEmpty()) args += listOf("-metadata", "$key=$cleaned")
             }
         }

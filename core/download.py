@@ -15,7 +15,7 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
-from . import ai_lyrics, config, cover, id3, lyrics
+from . import ai_lyrics, config, cover, id3, lyrics, subtitles
 from .accelerator import open_accelerator
 from .streaming import DownloadError, FFmpegStream, PreparedStream, RelayStream
 from .utils import clean_lyrics, clean_text, human_size, sanitize_filename
@@ -29,6 +29,7 @@ from .ytdlp import (
     caption_summary,
     find_audio_format,
     find_video_format,
+    is_muxed_video,
     normalize_metadata,
     pick_preview_option,
     platform_label,
@@ -99,12 +100,27 @@ class DownloadPlan:
     cover_shape: str = "square"
     # Timed LRC text for SYLT/FLAC/MP4 synchronized lyrics, when available.
     synced_lyrics: str = ""
+    # Plain or timed lyrics kept for the optional `.lrc` sidecar. The text is
+    # never put in the JSON summary; /api/lrc regenerates it from the cache.
+    lrc_text: str = ""
+    lyrics_sidecar: bool = False
+    # Subtitle sidecar chosen in the confirmation dialog ("srt" or "vtt").
+    subtitle_format: str = ""
+    subtitle_lang: str = ""
+    subtitle_name: str = ""
+    subtitle_automatic: bool = False
     # Tag fields filled from the description by AI, for the confirmation dialog.
     ai_tags: dict[str, Any] = field(default_factory=dict)
 
     # What the confirmation dialog should tell the user about extras.
     lyrics: dict[str, Any] = field(default_factory=dict)
     captions: dict[str, Any] = field(default_factory=dict)
+
+    def sidecar_filename(self, extension: str, language: str = "") -> str:
+        """Name a companion file after the media file, keeping its folder order."""
+        stem = os.path.splitext(self.filename)[0]
+        suffix = f".{language}" if language else ""
+        return sanitize_filename(f"{stem}{suffix}.{extension}", 180)
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -120,6 +136,20 @@ class DownloadPlan:
             "lyrics": self.lyrics,
             "ai_tags": self.ai_tags,
             "captions": self.captions,
+            "lyrics_sidecar": bool(self.lyrics_sidecar and self.lrc_text),
+            "lrc_filename": (
+                self.sidecar_filename("lrc")
+                if self.lyrics_sidecar and self.lrc_text
+                else ""
+            ),
+            "subtitle": bool(self.subtitle_format and self.subtitle_lang),
+            "subtitle_filename": (
+                self.sidecar_filename(self.subtitle_format, self.subtitle_lang)
+                if self.subtitle_format and self.subtitle_lang
+                else ""
+            ),
+            "subtitle_lang": self.subtitle_lang,
+            "subtitle_format": self.subtitle_format,
         }
 
 
@@ -396,6 +426,43 @@ def _size_from_formats(video: dict[str, Any] | None, audio: dict[str, Any] | Non
     return total or None
 
 
+def resolve_lyrics(
+    info: dict[str, Any],
+    tags: dict[str, str],
+    duration: int = 0,
+    use_ai: bool = False,
+) -> lyrics.Result | None:
+    """Return lyrics for embedding and/or an ``.lrc`` sidecar.
+
+    Shared by the planner and ``/api/lrc`` so the audio file and its sidecar
+    always contain exactly the same text. ``use_ai`` is the explicit Groq
+    opt-in; a failure never blocks the download.
+    """
+    try:
+        if use_ai:
+            result, _cached = ai_lyrics.resolve(
+                info, tags, max(0, int(duration))
+            )
+            return result
+        return lyrics.probe_result(info, tags, max(0, int(duration)))
+    except Exception:  # noqa: BLE001 - lyrics are optional
+        logger.exception("Lyrics lookup failed; continuing without lyrics")
+        return None
+
+
+def _choose_subtitle(
+    info: dict[str, Any], language: str | None, fmt: str | None
+) -> tuple[str, str, str, bool]:
+    """Resolve the requested subtitle sidecar to (lang, format, name, auto)."""
+    chosen = str(fmt or "").strip().lower()
+    if chosen not in ("srt", "vtt"):
+        return "", "", "", False
+    track = subtitles.find_track(info, language)
+    if track is None:
+        return "", "", "", False
+    return chosen, track.code, track.name, track.automatic
+
+
 # --------------------------------------------------------------------------- #
 # Plan builders
 # --------------------------------------------------------------------------- #
@@ -626,6 +693,7 @@ def plan_audio(
     use_ai_lyrics: bool = False,
     use_ai_tags: bool = False,
     cover_shape: str = "auto",
+    lyrics_sidecar: bool = False,
 ) -> DownloadPlan:
     duration = int(info.get("duration") or 0)
     platform = str(info.get("_platform") or "youtube").lower()
@@ -641,6 +709,32 @@ def plan_audio(
         if not size and duration:
             tbr = source.get("abr") or source.get("tbr")
             size = int(float(tbr) * 1000 / 8 * duration) if tbr else None
+        notes = [
+            f"Sent byte-for-byte as {platform_label(platform)} encodes it — no re-encoding, no embedded tags."
+        ]
+        lrc_text = ""
+        lyrics_status = lyrics.describe(
+            lyrics.SOURCE_NOT_EMBEDDED,
+            detail="The original stream is sent untouched, so no tags or lyrics are added.",
+        )
+        if lyrics_sidecar:
+            result = resolve_lyrics(info, tags, duration, use_ai=use_ai_lyrics)
+            if result is not None and result.available:
+                lrc_text = result.synced or result.plain
+                notes.append(
+                    "Lyrics are saved as a .lrc file next to the audio; "
+                    "the audio itself is not modified."
+                )
+                lyrics_status = lyrics.describe(
+                    result.source,
+                    text=result.plain,
+                    embedded=False,
+                    detail=result.label,
+                    synchronized=result.synchronized,
+                    sidecar=True,
+                )
+            elif result is not None:
+                lyrics_status = lyrics.describe(result.source, detail=result.label)
         return DownloadPlan(
             kind="audio",
             mode="relay",
@@ -650,7 +744,7 @@ def plan_audio(
             quality=f"{int(round(float(source.get('abr') or 0)))} kbps",
             size_label=human_size(size),
             platform=platform,
-            notes=[f"Sent byte-for-byte as {platform_label(platform)} encodes it — no re-encoding, no embedded tags."],
+            notes=notes,
             content_length=int(size) if size else None,
             estimated_total=int(size) if size else None,
             stream_url=str(source["url"]),
@@ -660,10 +754,9 @@ def plan_audio(
             audio_format=source,
             cover_urls=cover_urls,
             cover_shape=resolved_shape,
-            lyrics=lyrics.describe(
-                lyrics.SOURCE_NOT_EMBEDDED,
-                detail="The original stream is sent untouched, so no tags or lyrics are added.",
-            ),
+            lrc_text=lrc_text,
+            lyrics_sidecar=bool(lyrics_sidecar and lrc_text),
+            lyrics=lyrics_status,
         )
 
     # The original stream is relayed untouched, so asking Groq for tags there
@@ -687,7 +780,7 @@ def plan_audio(
 
     cover_urls = cover.cover_candidates(info)
     source = find_audio_format(info, None, allow_progressive=True)
-    from_video = source.get("vcodec") not in (None, "none")
+    from_video = is_muxed_video(source)
     ext = definition["ext"]
     bitrate = definition["bitrate"]
     estimated = int(duration * bitrate * 1000 / 8) if duration and bitrate else None
@@ -703,44 +796,53 @@ def plan_audio(
         notes.append("Missing tags were filled from the description with AI.")
     notes.extend(ai_tag_warnings)
 
-    # WAV has no lyrics field, so asking for them there would only cost a
-    # request. MP3, FLAC and M4A get plain and timed lyrics.
+    # Lyrics are looked up once and reused for embedding and for the optional
+    # .lrc sidecar. WAV cannot embed them, but a sidecar still works there.
+    embedding = bool(embed_tags and tags_supported and definition["ext"] != "wav")
     lyrics_status = lyrics.describe(
         lyrics.SOURCE_NOT_EMBEDDED,
         detail="Tag embedding is off, so no tags or lyrics are added.",
     )
     synced_lyrics = ""
-    if embed_tags and tags_supported:
-        if definition["ext"] == "wav":
+    lrc_text = ""
+    if definition["ext"] == "wav" and not lyrics_sidecar:
+        lyrics_status = lyrics.describe(
+            lyrics.SOURCE_UNSUPPORTED,
+            detail="WAV has no lyrics field, so lyrics are not added.",
+        )
+    elif embedding or lyrics_sidecar:
+        result = resolve_lyrics(info, tags, duration, use_ai=use_ai_lyrics)
+        if result is None:
+            lyrics_status = lyrics.describe(lyrics.SOURCE_ERROR)
+        elif result.available:
+            if embedding:
+                tags["lyrics"] = result.plain
+                synced_lyrics = result.synced
+                notes.append(
+                    "Synchronized lyrics are embedded."
+                    if synced_lyrics
+                    else "Lyrics are embedded."
+                )
+            if lyrics_sidecar:
+                lrc_text = result.synced or result.plain
+                notes.append("Lyrics are also saved as a .lrc file next to the audio.")
             lyrics_status = lyrics.describe(
-                lyrics.SOURCE_UNSUPPORTED,
-                detail="WAV has no lyrics field, so lyrics are not added.",
+                result.source,
+                text=result.plain,
+                embedded=(False if definition["ext"] == "wav" else embedding)
+                if embed_tags
+                else None,
+                detail=result.label,
+                synchronized=result.synchronized,
+                sidecar=bool(lyrics_sidecar and lrc_text),
             )
         else:
-            try:
-                if use_ai_lyrics:
-                    result, _cached = ai_lyrics.resolve(info, tags, duration)
-                else:
-                    result = lyrics.probe_result(info, tags, duration)
-            except Exception:  # noqa: BLE001 - lyrics are optional
-                logger.exception("Lyrics lookup failed; continuing without lyrics")
-                lyrics_status = lyrics.describe(lyrics.SOURCE_ERROR)
-            else:
-                if result.available:
-                    tags["lyrics"] = result.plain
-                    synced_lyrics = result.synced
-                    notes.append(
-                        "Synchronized lyrics are embedded."
-                        if synced_lyrics
-                        else "Lyrics are embedded."
-                    )
-                lyrics_status = lyrics.describe(
-                    result.source,
-                    text=result.plain,
-                    embedded=result.available,
-                    detail=result.label,
-                    synchronized=result.synchronized,
-                )
+            lyrics_status = lyrics.describe(
+                result.source,
+                text=result.plain,
+                embedded=False,
+                detail=result.label,
+            )
 
     if from_video:
         notes.append("This link has no standalone audio stream, so the audio track is extracted from the video.")
@@ -776,6 +878,8 @@ def plan_audio(
         cover_urls=cover_urls,
         cover_shape=resolved_shape,
         synced_lyrics=synced_lyrics,
+        lrc_text=lrc_text,
+        lyrics_sidecar=bool(lyrics_sidecar and lrc_text),
         ai_tags=ai_tag_info,
         lyrics=lyrics_status,
     )
@@ -1118,6 +1222,9 @@ def build_plan(
     use_ai_lyrics: bool = False,
     use_ai_tags: bool = False,
     filename: str | None = None,
+    lyrics_sidecar: bool = False,
+    subtitle_lang: str | None = None,
+    subtitle_format: str | None = None,
 ) -> DownloadPlan:
     if kind == "video":
         plan = plan_video(
@@ -1128,6 +1235,28 @@ def build_plan(
             tags_override=tags,
         )
         plan.lyrics = lyrics.describe(lyrics.SOURCE_VIDEO)
+        if lyrics_sidecar:
+            # A video container stays untouched, but lyrics can still be saved
+            # as a companion file next to it.
+            result = resolve_lyrics(
+                info, tags, int(info.get("duration") or 0), use_ai=use_ai_lyrics
+            )
+            if result is not None and result.available:
+                plan.lrc_text = result.synced or result.plain
+                plan.lyrics_sidecar = True
+                plan.notes.append(
+                    "Lyrics are saved as a .lrc file next to the video."
+                )
+                plan.lyrics = lyrics.describe(
+                    result.source,
+                    text=result.plain,
+                    embedded=False,
+                    detail=result.label,
+                    synchronized=result.synchronized,
+                    sidecar=True,
+                )
+            elif result is not None:
+                plan.lyrics = lyrics.describe(result.source, detail=result.label)
     elif kind == "image":
         plan = plan_image(
             info,
@@ -1148,12 +1277,24 @@ def build_plan(
             use_ai_lyrics=use_ai_lyrics,
             use_ai_tags=use_ai_tags,
             cover_shape=cover_shape,
+            lyrics_sidecar=lyrics_sidecar,
         )
     else:
         raise UnavailableError("Unknown download type.")
 
-    # Subtitles are not burned into either output, but the confirmation dialog
-    # should still say whether the source has them.
+    # Subtitles are not burned into either output, but a sidecar can be saved
+    # next to the media. Resolve the chosen language here so the confirmation
+    # dialog can show the exact file and the language picker stays in sync.
     plan.captions = caption_summary(info)
+    plan.captions["options"] = subtitles.available(info)[:80]
+    if kind in ("video", "audio") and subtitle_format:
+        fmt, code, name, automatic = _choose_subtitle(
+            info, subtitle_lang, subtitle_format
+        )
+        if fmt:
+            plan.subtitle_format = fmt
+            plan.subtitle_lang = code
+            plan.subtitle_name = name
+            plan.subtitle_automatic = automatic
     plan.filename = _with_filename_override(plan.filename, filename)
     return plan

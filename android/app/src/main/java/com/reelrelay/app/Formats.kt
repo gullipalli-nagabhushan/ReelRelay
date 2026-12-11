@@ -62,6 +62,14 @@ data class MediaSummary(
     val images: List<ImageChoice> = emptyList(),
     /** True when the link is a photo post rather than a video. */
     val isImagePost: Boolean = false,
+    /** Music/source tags, used for embedded metadata and lyrics lookup. */
+    val tags: MediaTags = MediaTags(),
+    val durationSeconds: Int = 0,
+    val description: String = "",
+    /** Manual caption tracks first, then automatic ones, one per language. */
+    val captions: List<MediaCaption> = emptyList(),
+    /** Page request headers, used when downloading a caption sidecar. */
+    val httpHeaders: Map<String, String> = emptyMap(),
 ) {
     val coverUrl: String? get() = coverCandidates.firstOrNull()
 
@@ -70,11 +78,31 @@ data class MediaSummary(
     /** Tags the downloader writes into an audio file for this media. */
     fun audioMeta(coverShape: String = "auto"): AudioMeta = AudioMeta(
         title = title,
-        artist = uploader,
+        artist = tags.artist.ifBlank { uploader },
         sourceUrl = webpageUrl,
         coverCandidates = coverCandidates,
         coverShape = coverShape,
+        album = tags.album,
+        composer = tags.composer,
+        genre = tags.genre,
+        year = tags.year,
+        track = tags.track,
+        disc = tags.disc,
+        copyright = tags.copyright,
+        publisher = tags.publisher,
+        isrc = tags.isrc,
+        description = description,
+        durationSeconds = durationSeconds,
     )
+
+    /** The first caption track for a language, preferring manual subtitles. */
+    fun caption(code: String): MediaCaption? {
+        if (captions.isEmpty()) return null
+        val wanted = baseCaptionCode(code)
+        return captions.firstOrNull { it.code == wanted && !it.automatic }
+            ?: captions.firstOrNull { it.code == wanted }
+            ?: captions.firstOrNull()
+    }
 }
 
 /**
@@ -153,9 +181,25 @@ internal fun ImageChoice.detailFor(shape: String): String =
         .filter { it.isNotBlank() }
         .joinToString(" · ")
 
+/** Music/source tags parsed from a yt-dlp payload. */
+data class MediaTags(
+    val artist: String = "",
+    val album: String = "",
+    val composer: String = "",
+    val genre: String = "",
+    val year: String = "",
+    val track: String = "",
+    val disc: String = "",
+    val copyright: String = "",
+    val publisher: String = "",
+    val isrc: String = "",
+)
+
 /**
  * Everything written into an audio file, mirroring the desktop app: the video
  * title, the channel as artist/album artist and the source page as comment.
+ * Lyrics are filled in at download time by [Lyrics] only when the user asked
+ * for them, so they are never guessed.
  */
 data class AudioMeta(
     val title: String,
@@ -164,6 +208,22 @@ data class AudioMeta(
     val coverCandidates: List<String> = emptyList(),
     /** "auto", "landscape", "portrait" or "square". */
     val coverShape: String = "auto",
+    val album: String = "",
+    val composer: String = "",
+    val genre: String = "",
+    val year: String = "",
+    val track: String = "",
+    val disc: String = "",
+    val copyright: String = "",
+    val publisher: String = "",
+    val isrc: String = "",
+    /** Plain lyrics, when the user asked for them. */
+    val lyrics: String = "",
+    /** Timed LRC text, when the source provides timestamps. */
+    val syncedLyrics: String = "",
+    /** Source description, used for the conservative lyrics-block parse. */
+    val description: String = "",
+    val durationSeconds: Int = 0,
 ) {
     val coverUrl: String? get() = coverCandidates.firstOrNull()
 
@@ -174,6 +234,16 @@ data class AudioMeta(
             "title" to cleanTag(title),
             "artist" to albumArtist,
             "album_artist" to albumArtist,
+            "album" to cleanTag(album),
+            "composer" to cleanTag(composer),
+            "genre" to cleanTag(genre),
+            "date" to cleanTag(year, 10),
+            "track" to cleanTag(track, 12),
+            "disc" to cleanTag(disc, 12),
+            "copyright" to cleanTag(copyright, 300),
+            "publisher" to cleanTag(publisher, 300),
+            "isrc" to cleanTag(isrc, 24),
+            "lyrics" to lyrics.take(15_000),
             "comment" to cleanTag("Source: $sourceUrl", 300),
             "encoder" to "ReelRelay",
         ).filterValues { it.isNotBlank() }
@@ -526,6 +596,39 @@ fun buildSummary(info: MediaInfo, maxHeight: Int = 4320): MediaSummary {
         coverCandidates = coverCandidates(effective),
         images = images,
         isImagePost = isImagePost,
+        tags = mediaTags(effective),
+        durationSeconds = duration,
+        description = effective.description.orEmpty(),
+        captions = captionOptions(effective),
+        httpHeaders = effective.httpHeaders,
+    )
+}
+
+/** Merge parsed yt-dlp tags with the channel fallback used by the desktop app. */
+private fun mediaTags(info: MediaInfo): MediaTags {
+    val meta = info.metadata
+    return MediaTags(
+        artist = meta["artist"] ?: meta["creator"] ?: info.uploader ?: "",
+        album = meta["album"].orEmpty(),
+        composer = meta["composer"].orEmpty(),
+        genre = meta["genre"].orEmpty(),
+        year = meta["release_year"].orEmpty(),
+        track = meta["track_number"].orEmpty(),
+        disc = meta["disc_number"].orEmpty(),
+        copyright = meta["copyright"].orEmpty(),
+        publisher = meta["publisher"].orEmpty(),
+        isrc = meta["isrc"].orEmpty(),
+    )
+}
+
+/** Manual captions win over automatic ones, with one entry per language. */
+private fun captionOptions(info: MediaInfo): List<MediaCaption> {
+    if (info.captions.isEmpty()) return emptyList()
+    val manual = info.captions.filter { !it.automatic }.distinctBy { it.code }
+    val automatic = info.captions.filter { it.automatic }.distinctBy { it.code }
+    val manualCodes = manual.map { it.code }.toSet()
+    return (manual + automatic.filter { it.code !in manualCodes }).sortedWith(
+        compareBy({ it.automatic }, { it.code != "en" }, { it.name }),
     )
 }
 
@@ -556,6 +659,8 @@ private fun primaryInfo(info: MediaInfo): MediaInfo {
         } else {
             info.httpHeaders
         },
+        captions = primary.captions.ifEmpty { info.captions },
+        metadata = if (primary.metadata.isNotEmpty()) primary.metadata else info.metadata,
     )
 }
 

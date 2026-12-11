@@ -12,7 +12,10 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -66,6 +69,9 @@ class MainActivity : AppCompatActivity() {
     private var suppressImageShape = false
     private var pendingFileName: String? = null
     private var lastTabCounts = intArrayOf(-1, -1, -1)
+    private var suppressExtras = false
+    private var lastCaptionKey = ""
+    private var lastSubtitleCode = ""
 
     private val storagePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -140,6 +146,32 @@ class MainActivity : AppCompatActivity() {
         }
         binding.imageCarouselPrev.setOnClickListener { scrollImageCarousel(-1) }
         binding.imageCarouselNext.setOnClickListener { scrollImageCarousel(1) }
+
+        binding.saveLyricsSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!suppressExtras) viewModel.setSaveLyrics(checked)
+        }
+        binding.saveSubtitlesSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!suppressExtras) viewModel.setSaveSubtitles(checked)
+        }
+        binding.subtitleLanguageSpinner.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long,
+                ) {
+                    if (suppressExtras) return
+                    val captions = viewModel.state.value.info?.captions.orEmpty()
+                    captions.getOrNull(position)?.let { viewModel.setSubtitleLanguage(it.code) }
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            }
+        binding.subtitleFormatGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (suppressExtras || !isChecked) return@addOnButtonCheckedListener
+            viewModel.setSubtitleFormat(if (checkedId == R.id.subtitleFormatVtt) "vtt" else "srt")
+        }
 
         binding.downloadTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) {
@@ -353,6 +385,7 @@ class MainActivity : AppCompatActivity() {
         renderVideoChoices(videoChoices, state)
         renderAudioChoices(audioChoices, state)
         renderImages(images, state)
+        renderExtras(state, info)
         syncCoverShape(state.coverShape)
         syncImageShape(state.imageShape)
         updateTabs(videoChoices.size, audioChoices.size, images.size)
@@ -411,6 +444,54 @@ class MainActivity : AppCompatActivity() {
         binding.videoSection.isVisible = selectedTab == TAB_VIDEO
         binding.audioSection.isVisible = selectedTab == TAB_AUDIO
         binding.imagesSection.isVisible = selectedTab == TAB_IMAGES
+        binding.extrasSection.isVisible = selectedTab != TAB_IMAGES
+    }
+
+    /**
+     * Companion-file card: lyrics toggle, subtitle toggle and the language/
+     * format pickers. It is rebuilt only when the caption list changes, so the
+     * selected language is not reset on every progress tick.
+     */
+    private fun renderExtras(state: MainUiState, info: MediaSummary?) {
+        if (info == null) {
+            binding.extrasSection.isVisible = false
+            return
+        }
+        val captions = info.captions
+        val captionKey = captions.joinToString("|") { "${it.code}:${it.automatic}" }
+        if (captionKey != lastCaptionKey) {
+            lastCaptionKey = captionKey
+            val labels = captions.map { it.toString() }
+            binding.subtitleLanguageSpinner.adapter = ArrayAdapter(
+                this,
+                android.R.layout.simple_spinner_item,
+                labels,
+            ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            lastSubtitleCode = ""
+        }
+        val wanted = state.subtitleCode.ifBlank {
+            captions.firstOrNull { !it.automatic }?.code ?: captions.firstOrNull()?.code.orEmpty()
+        }
+        if (wanted.isNotEmpty() && wanted != lastSubtitleCode) {
+            val index = captions.indexOfFirst { it.code == wanted }
+            if (index >= 0) {
+                lastSubtitleCode = wanted
+                suppressExtras = true
+                binding.subtitleLanguageSpinner.setSelection(index, false)
+                suppressExtras = false
+            }
+        }
+
+        suppressExtras = true
+        binding.saveLyricsSwitch.isChecked = state.saveLyrics
+        binding.saveSubtitlesSwitch.isChecked = state.saveSubtitles
+        binding.saveSubtitlesSwitch.isEnabled = captions.isNotEmpty()
+        binding.subtitleOptions.isVisible = state.saveSubtitles && captions.isNotEmpty()
+        val formatId = if (state.subtitleFormat == "vtt") R.id.subtitleFormatVtt else R.id.subtitleFormatSrt
+        if (binding.subtitleFormatGroup.checkedButtonId != formatId) {
+            binding.subtitleFormatGroup.check(formatId)
+        }
+        suppressExtras = false
     }
 
     private fun renderVideoChoices(choices: List<FormatChoice>, state: MainUiState) {

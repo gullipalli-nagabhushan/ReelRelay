@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.11.4 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.12.0 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -53,17 +53,18 @@ user.
 | Audio formats | Original stream, MP3 320/192, FLAC, M4A (AAC 256), WAV |
 | Metadata | Title, artist, album, composer, genre, year and track, editable before download |
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
-| Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; MP3, FLAC and M4A |
+| Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar |
+| Subtitles | Manual and auto-generated captions listed by language, saved as separate `.srt` or `.vtt` files next to the media |
 | Optional AI | Opt-in Groq Whisper transcription and GPT-OSS description interpretation for lyrics and missing tags; the key stays server-side |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
 | Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and MediaStore downloads |
-| Zero storage | Relay or ffmpeg pipe; no media cache or downloads folder. Opt-in AI lyrics briefly use a temp sample that is deleted immediately. |
+| Zero storage | Relay or ffmpeg pipe; no media cache or downloads folder. Sidecars exist only in the browser's own downloads. Opt-in AI lyrics briefly use a temp sample that is deleted immediately. |
 | Fast high-res | Parallel-range accelerator feeds ffmpeg over up to 12 connections, staying in memory |
 | Resilient relay | Resumes truncated CDN connections with HTTP `Range` requests (bounded retries) |
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
 | One-click start | Windows launcher and desktop-shortcut creator, with automatic dependency setup |
-| Offline tests | 116 tests with synthetic yt-dlp payloads and a fake HTTP origin |
+| Offline tests | 271 tests with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
 
@@ -335,6 +336,8 @@ because the app is expected to run on loopback.
 | `GET` | `/api/info?url=…` | JSON metadata and all video, audio and image options. |
 | `GET` | `/api/prepare` | Validate a download choice; returns a plan, token and URL. |
 | `GET` | `/api/lyrics?url=…&ai=1` | Resolve lyrics once (description, LRCLIB, then optional Groq) and cache the result. |
+| `GET` | `/api/lrc?url=…` | Download the resolved lyrics as a `.lrc` attachment. |
+| `GET` | `/api/subtitles?url=…&lang=en&format=srt` | Download one caption track as a `.srt` or `.vtt` attachment. |
 | `GET` | `/api/tags?url=…` | Suggest missing tags from facts stated in the description. |
 | `GET` | `/api/progress/{token}` | Snapshot for one download. |
 | `GET` | `/download` | Stream the selected media. |
@@ -399,6 +402,9 @@ Example response:
 | `cover_shape` | `auto` \| `landscape` \| `portrait` \| `square` | How embedded artwork or a downloaded image is cropped. Default `auto` follows the source aspect ratio for covers and keeps photos untouched; landscape is 16:9, portrait is 9:16 and square is 1:1. |
 | `ai_lyrics` | `true` \| `false` | Use the cached Groq lyrics result when free sources found nothing. |
 | `ai_tags` | `true` \| `false` | Fill empty tag fields from the description with AI. |
+| `lyrics_sidecar` | `true` \| `false` | Also save the resolved lyrics as a `.lrc` file next to the media, even for video or WAV downloads. |
+| `subtitle` | `srt` \| `vtt` | Save one caption track as a separate subtitle file. |
+| `subtitle_lang` | caption code | Language for `subtitle`; defaults to English when present, otherwise the first track. |
 | `filename` | text | Override the suggested filename. The plan's real extension is kept. |
 | `token` | up to 64 chars | Enables progress tracking. |
 | `title`, `artist`, `album`, `composer`, `genre`, `year`, `track`, `disc`, `copyright`, `publisher`, `isrc` | text | Override derived metadata. |
@@ -499,6 +505,25 @@ their line breaks and are bounded to 15,000 characters; other tag values are
 trimmed to 240. The "Original stream" audio option stays byte-for-byte untouched
 and gets no tags.
 
+Tick **Save lyrics as .lrc** in the extras card to write a second file beside the
+download (for example `Artist - Title.lrc`). It uses timed LRC lines when the
+source supplies them and plain lyrics otherwise. The sidecar works even when tag
+embedding is off and for video or WAV downloads, where lyrics cannot be stored
+inside the file. Captions follow the same rule: choose a language and **SRT** or
+**VTT** and the preview confirms the exact subtitle filename before the media
+starts. Caption URLs are fetched with the page's headers, so login-gated tracks
+work, and WebVTT/JSON3 sources are converted to SubRip when needed. Nothing is
+burned into the video and no extra server-side copy is kept.
+
+The preview page runs the same lookup before a download starts. Each audio card
+shows **Synced lyrics**, **Lyrics** or **No lyrics** when a block or LRCLIB match
+is available, next to **Cover art** / **No cover**. Clicking a download opens a
+confirmation panel with the filename, quality, size and the lyrics or
+subtitle/caption status; nothing is streamed until **Confirm download** is
+pressed. Video links list manual subtitles and auto-generated captions, and the
+extras card discloses when a `.lrc` or subtitle companion will follow the main
+download.
+
 The **Audio** tab also has a **Cover shape** control. **Auto** follows the
 source aspect ratio (wide artwork stays landscape, tall artwork stays portrait,
 and nearly square artwork keeps the square tile every player understands).
@@ -517,14 +542,6 @@ carousel has visible side arrows with a light button and a dark-grey chevron so
 they never disappear into the dark backdrop, and the confirmation panel lets you
 rename the file before it starts. The extension is chosen by the plan, so a
 selected format can never change underneath the name.
-
-The preview page runs the same lookup before a download starts. Each audio card
-shows **Synced lyrics**, **Lyrics** or **No lyrics** when a block or LRCLIB match
-is available, next to **Cover art** / **No cover**. Clicking a download opens a
-confirmation panel with the filename, quality, size and the lyrics or
-subtitle/caption status; nothing is streamed until **Confirm download** is
-pressed. Video links list manual subtitles and auto-generated captions, but
-captions are not burned into the file.
 
 ### Optional AI lyrics and tags
 
@@ -637,7 +654,17 @@ extraction, merging and audio conversion all run on the phone.
   then one video quality or audio profile is applied to every entry. Files
   download one at a time — extraction, muxing and audio conversion never run
   concurrently — and a failing entry is skipped and reported while the rest
-  continue. The first 100 videos of a playlist are queued.
+  continue. The first 100 videos of a playlist are queued. When **Save lyrics**
+  is on, each entry gets its own `.lrc` lookup rather than the playlist title's.
+- The extras card above the tabs writes companion files next to the media:
+  **Save lyrics** creates a `.lrc`, and **Save subtitles** offers the available
+  manual and auto-generated languages plus an **SRT**/**VTT** switch. Sidecars
+  are published to `Downloads/ReelRelay` beside the saved media, use the same
+  base name, and honour the filename typed in the download dialog. Lyrics are
+  resolved once and used for both the embedded tags and the `.lrc` file. Caption
+  tracks are fetched with the page's headers and converted from WebVTT/JSON3
+  when SubRip is selected. Nothing is burned into the video, and the Groq key is
+  never used for transcription on the phone.
 - Audio profiles are tagged like the desktop app: title, channel as
   artist/album artist and the source page as comment. MP3, M4A and FLAC also get
   the video thumbnail as embedded cover art (WAV keeps the tags but has no cover

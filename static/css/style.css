@@ -1609,6 +1609,94 @@ a:hover {
     cursor: not-allowed;
 }
 
+/* Companion .lrc / subtitle files, shared by the video and audio tabs. */
+
+.extras-panel {
+    margin: 0.9rem 0 0.2rem;
+    padding: 0.85rem 1rem;
+    background: linear-gradient(135deg, rgba(76, 215, 246, 0.07), rgba(167, 139, 250, 0.05));
+    border: 1px solid rgba(76, 215, 246, 0.2);
+    border-radius: var(--radius-sm);
+}
+
+.extras-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.extras-head h3 {
+    margin: 0.1rem 0 0.2rem;
+    font-size: 0.98rem;
+}
+
+.extras-sub {
+    margin: 0;
+    color: var(--text-muted, var(--muted));
+    font-size: 0.76rem;
+    line-height: 1.5;
+}
+
+.extras-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.7rem 1.2rem;
+    margin-top: 0.7rem;
+}
+
+.extras-selects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
+.extras-selects[hidden] {
+    display: none;
+}
+
+.extras-selects label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted, var(--muted));
+}
+
+.extras-selects .form-select {
+    min-width: 150px;
+    height: 36px;
+    padding: 0 2rem 0 0.65rem;
+    font-size: 0.8rem;
+    color: var(--text-soft);
+    background-color: var(--surface-soft, #1a1f2e);
+    border: 1px solid var(--border, #2a3042);
+    border-radius: 10px;
+}
+
+@media (max-width: 620px) {
+    .extras-selects,
+    .extras-selects label,
+    .extras-selects .form-select {
+        width: 100%;
+    }
+
+    /* A long toggle label must wrap inside the card, not widen the page. */
+    .switch-row {
+        display: flex;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .switch-row > span:last-child {
+        min-width: 0;
+    }
+}
+
 /* Audio tab only: how the embedded cover is cropped. */
 
 .cover-shape-picker {

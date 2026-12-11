@@ -453,4 +453,170 @@ class FormatsTest {
         )
         assertNull(friendlyError("   ", false))
     }
+
+    @Test
+    fun `captions prefer manual tracks and expose one entry per language`() {
+        val json = """
+            {
+              "title": "Talk",
+              "duration": 120,
+              "webpage_url": "https://youtu.be/talk",
+              "extractor": "youtube",
+              "subtitles": {
+                "de": [{"ext": "vtt", "url": "https://c/de.vtt"}],
+                "en": [{"ext": "srv1", "url": "https://c/en.srv1"},
+                       {"ext": "vtt", "url": "https://c/en.vtt"}]
+              },
+              "automatic_captions": {
+                "en": [{"ext": "json3", "url": "https://c/auto-en.json3"}],
+                "fr": [{"ext": "vtt", "url": "https://c/fr.vtt"}],
+                "live_chat": [{"ext": "json3", "url": "https://c/chat.json3"}]
+              },
+              "formats": [
+                {"format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+                 "width": 640, "height": 360, "tbr": 700, "url": "https://m/18.mp4"}
+              ]
+            }
+        """.trimIndent()
+
+        val summary = summary(json)
+        val codes = summary.captions.map { it.code }
+
+        assertEquals(listOf("en", "de", "fr"), codes)
+        assertFalse(summary.captions.first().automatic)
+        assertEquals("https://c/en.vtt", summary.captions.first().url)
+        assertTrue(summary.captions.last().automatic)
+        assertEquals("English", summary.captions.first().name)
+        assertEquals("English", summary.caption("en")?.name)
+        assertEquals("French", summary.caption("fr")?.name)
+    }
+
+    @Test
+    fun `base language duplicates collapse to one caption option`() {
+        val json = """
+            {
+              "title": "Talk",
+              "duration": 120,
+              "webpage_url": "https://youtu.be/talk",
+              "extractor": "youtube",
+              "subtitles": {
+                "en": [{"ext": "vtt", "url": "https://c/en.vtt"}],
+                "en-orig": [{"ext": "vtt", "url": "https://c/en-orig.vtt"}],
+                "zh-Hans": [{"ext": "vtt", "url": "https://c/zh.vtt"}]
+              },
+              "automatic_captions": {
+                "en": [{"ext": "json3", "url": "https://c/auto-en.json3"}],
+                "en-orig": [{"ext": "json3", "url": "https://c/auto-en-orig.json3"}]
+              },
+              "formats": [
+                {"format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+                 "width": 640, "height": 360, "tbr": 700, "url": "https://m/18.mp4"}
+              ]
+            }
+        """.trimIndent()
+
+        val summary = summary(json)
+
+        assertEquals(listOf("en", "zh"), summary.captions.map { it.code })
+        assertEquals("https://c/en.vtt", summary.caption("en")?.url)
+        assertFalse(summary.caption("en")!!.automatic)
+    }
+
+    @Test
+    fun `facebook source suffix keeps the base language`() {
+        val json = """
+            {
+              "title": "Reel",
+              "duration": 30,
+              "webpage_url": "https://www.facebook.com/reel/1",
+              "extractor": "facebook",
+              "automatic_captions": {
+                "hi_FB": [{"ext": "srt", "url": "https://c/hi.srt"}]
+              },
+              "formats": [
+                {"format_id": "hd", "ext": "mp4", "url": "https://m/hd.mp4"}
+              ]
+            }
+        """.trimIndent()
+
+        val summary = summary(json)
+
+        assertEquals(listOf("hi"), summary.captions.map { it.code })
+        assertEquals("Hindi", summary.caption("hi")?.name)
+        assertEquals("https://c/hi.srt", summary.caption("hi")?.url)
+    }
+
+    @Test
+    fun `caption selection falls back to the first available track`() {
+        val json = """
+            {
+              "title": "Talk",
+              "duration": 120,
+              "webpage_url": "https://youtu.be/talk",
+              "extractor": "youtube",
+              "automatic_captions": {
+                "de": [{"ext": "vtt", "url": "https://c/de.vtt"}]
+              },
+              "formats": [
+                {"format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+                 "width": 640, "height": 360, "tbr": 700, "url": "https://m/18.mp4"}
+              ]
+            }
+        """.trimIndent()
+
+        val summary = summary(json)
+
+        assertEquals("de", summary.caption("")?.code)
+        assertEquals("de", summary.caption("pt")?.code)
+    }
+
+    @Test
+    fun `music metadata fills every writable audio tag`() {
+        val json = """
+            {
+              "title": "Song",
+              "uploader": "Channel",
+              "duration": 200,
+              "webpage_url": "https://youtu.be/song",
+              "extractor": "youtube",
+              "artist": "Real Artist",
+              "album": "Record",
+              "composer": "Writer",
+              "genre": "Pop",
+              "release_year": "2023",
+              "track_number": "4",
+              "disc_number": "1",
+              "copyright": "© Label",
+              "publisher": "Label",
+              "isrc": "USABC1234567",
+              "formats": [
+                {"format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+                 "width": 640, "height": 360, "tbr": 700, "url": "https://m/18.mp4"}
+              ]
+            }
+        """.trimIndent()
+
+        val meta = summary(json).audioMeta()
+
+        assertEquals("Real Artist", meta.artist)
+        assertEquals("Record", meta.tags()["album"])
+        assertEquals("Writer", meta.tags()["composer"])
+        assertEquals("Pop", meta.tags()["genre"])
+        assertEquals("2023", meta.tags()["date"])
+        assertEquals("4", meta.tags()["track"])
+        assertEquals("1", meta.tags()["disc"])
+        assertEquals("© Label", meta.tags()["copyright"])
+        assertEquals("Label", meta.tags()["publisher"])
+        assertEquals("USABC1234567", meta.tags()["isrc"])
+        assertEquals(200, meta.durationSeconds)
+    }
+
+    @Test
+    fun `audio meta carries lyrics only when the user asked for them`() {
+        val meta = summary().audioMeta()
+
+        assertFalse(meta.tags().containsKey("lyrics"))
+        assertEquals("", meta.lyrics)
+        assertEquals("", meta.syncedLyrics)
+    }
 }

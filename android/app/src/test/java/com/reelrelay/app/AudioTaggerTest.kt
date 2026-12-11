@@ -207,6 +207,109 @@ class AudioTaggerTest {
     }
 
     @Test
+    fun `mp3 gets full text frames plus timed and plain lyrics`() {
+        val file = fixture("sample.mp3")
+        val lyricsMeta = meta.copy(
+            album = "Album",
+            composer = "Composer",
+            genre = "Pop",
+            year = "2024",
+            track = "3",
+            disc = "1",
+            copyright = "© 2024 Label",
+            publisher = "Label",
+            isrc = "USABC1234567",
+            lyrics = "First line\nSecond line",
+            syncedLyrics = "[00:01.00]First line\n[00:05.50]Second line",
+        )
+
+        assertTrue(AudioTagger.embed(file, lyricsMeta, null))
+
+        val bytes = file.readBytes()
+        val tag = String(bytes, 0, minOf(bytes.size, 16_384), Charsets.ISO_8859_1)
+        assertTrue(tag.contains("TALB"))
+        assertTrue(tag.contains("TCOM"))
+        assertTrue(tag.contains("TCON"))
+        assertTrue(tag.contains("TYER"))
+        assertTrue(tag.contains("TRCK"))
+        assertTrue(tag.contains("TPOS"))
+        assertTrue(tag.contains("TCOP"))
+        assertTrue(tag.contains("TPUB"))
+        assertTrue(tag.contains("TSRC"))
+        assertTrue(tag.contains("USLT"))
+        assertTrue(tag.contains("SYLT"))
+        assertTrue(tag.contains("TXXX"))
+        assertTrue(String(bytes, Charsets.UTF_16LE).contains("First line"))
+    }
+
+    @Test
+    fun `flac gets full vorbis fields and both lyrics tags`() {
+        val file = fixture("sample.flac")
+        val lyricsMeta = meta.copy(
+            album = "Album",
+            composer = "Composer",
+            genre = "Pop",
+            year = "2024",
+            track = "3",
+            disc = "1",
+            copyright = "© 2024 Label",
+            publisher = "Label",
+            isrc = "USABC1234567",
+            lyrics = "First line\nSecond line",
+            syncedLyrics = "[00:01.00]First line\n[00:05.50]Second line",
+        )
+
+        assertTrue(AudioTagger.embed(file, lyricsMeta, null))
+
+        val tag = String(file.readBytes(), 0, minOf(file.length().toInt(), 8192), Charsets.UTF_8)
+        assertTrue(tag.contains("ALBUM=Album"))
+        assertTrue(tag.contains("COMPOSER=Composer"))
+        assertTrue(tag.contains("GENRE=Pop"))
+        assertTrue(tag.contains("DATE=2024"))
+        assertTrue(tag.contains("TRACKNUMBER=3"))
+        assertTrue(tag.contains("DISCNUMBER=1"))
+        assertTrue(tag.contains("COPYRIGHT=© 2024 Label"))
+        assertTrue(tag.contains("PUBLISHER=Label"))
+        assertTrue(tag.contains("ISRC=USABC1234567"))
+        assertTrue(tag.contains("LYRICS=[00:01.00]First line"))
+        assertTrue(tag.contains("UNSYNCEDLYRICS=First line"))
+    }
+
+    @Test
+    fun `m4a gets the lyrics atom and full metadata atoms`() {
+        val file = fixture("sample.m4a")
+        val lyricsMeta = meta.copy(
+            album = "Album",
+            composer = "Composer",
+            genre = "Pop",
+            year = "2024",
+            track = "3",
+            disc = "1",
+            copyright = "© 2024 Label",
+            publisher = "Label",
+            lyrics = "First line\nSecond line",
+        )
+
+        assertTrue(AudioTagger.embed(file, lyricsMeta, null))
+
+        val atoms = String(
+            file.readBytes(),
+            0,
+            minOf(file.length().toInt(), 16_384),
+            Charsets.ISO_8859_1,
+        )
+        assertTrue(atoms.contains("©alb"))
+        assertTrue(atoms.contains("©wrt"))
+        assertTrue(atoms.contains("©gen"))
+        assertTrue(atoms.contains("©day"))
+        assertTrue(atoms.contains("©cpy"))
+        assertTrue(atoms.contains("©pub"))
+        assertTrue(atoms.contains("©lyr"))
+        assertTrue(atoms.contains("trkn"))
+        assertTrue(atoms.contains("disk"))
+    }
+
+    @Test
     fun `wav is not handled by the writer`() {
         assertFalse(AudioTagger.supports("wav"))
         assertTrue(AudioTagger.supports("MP3"))

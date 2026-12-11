@@ -175,11 +175,48 @@ internal object Mp4Artwork {
         textAtom("\u00A9nam", meta.title).takeIf { it.isNotEmpty() }?.let(out::write)
         textAtom("\u00A9ART", meta.artist).takeIf { it.isNotEmpty() }?.let(out::write)
         textAtom("aART", meta.artist).takeIf { it.isNotEmpty() }?.let(out::write)
+        textAtom("\u00A9alb", meta.album).takeIf { it.isNotEmpty() }?.let(out::write)
+        textAtom("\u00A9wrt", meta.composer).takeIf { it.isNotEmpty() }?.let(out::write)
+        textAtom("\u00A9gen", meta.genre).takeIf { it.isNotEmpty() }?.let(out::write)
+        textAtom("\u00A9day", meta.year).takeIf { it.isNotEmpty() }?.let(out::write)
+        textAtom("\u00A9cpy", meta.copyright).takeIf { it.isNotEmpty() }?.let(out::write)
+        textAtom("\u00A9pub", meta.publisher).takeIf { it.isNotEmpty() }?.let(out::write)
+        textAtom("\u00A9lyr", meta.lyrics).takeIf { it.isNotEmpty() }?.let(out::write)
+        numberAtom("trkn", meta.track).takeIf { it.isNotEmpty() }?.let(out::write)
+        numberAtom("disk", meta.disc).takeIf { it.isNotEmpty() }?.let(out::write)
         textAtom("\u00A9cmt", "Source: ${meta.sourceUrl}").takeIf { it.isNotEmpty() }
             ?.let(out::write)
         textAtom("\u00A9too", "ReelRelay").takeIf { it.isNotEmpty() }?.let(out::write)
         if (cover != null && cover.isNotEmpty()) out.write(box("covr", dataAtom(13, cover)))
         return out.toByteArray()
+    }
+
+    /**
+     * `trkn`/`disk` are binary iTunes atoms. The value may be "3" or "3/12";
+     * the trailing total is written when present.
+     */
+    private fun numberAtom(name: String, value: String): ByteArray {
+        val cleaned = value.trim()
+        if (cleaned.isEmpty()) return ByteArray(0)
+        val parts = cleaned.split('/')
+        val first = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return ByteArray(0)
+        val second = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
+        val body = if (name == "trkn") {
+            ByteArray(8).also { bytes ->
+                ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).apply {
+                    putShort(2, first.toShort())
+                    putShort(4, second.toShort())
+                }
+            }
+        } else {
+            ByteArray(6).also { bytes ->
+                ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).apply {
+                    putShort(2, first.toShort())
+                    putShort(4, second.toShort())
+                }
+            }
+        }
+        return box(name, dataAtom(0, body))
     }
 
     private fun textAtom(name: String, value: String): ByteArray {

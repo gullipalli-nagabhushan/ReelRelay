@@ -22,17 +22,29 @@ from urllib.parse import urlencode
 
 import yt_dlp
 from fastapi import FastAPI, Form, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
-from core import ai_lyrics, config
-from core.download import DownloadPlan, build_plan, plan_preview, prepare_stream
+from core import ai_lyrics, config, subtitles
+from core.download import (
+    DownloadPlan,
+    build_plan,
+    plan_preview,
+    prepare_stream,
+    resolve_lyrics,
+)
 from core.examples import get_examples
 from core.progress import progress
 from core.streaming import DownloadError
-from core.utils import compact_number, content_disposition, human_duration, human_size
+from core.utils import (
+    compact_number,
+    content_disposition,
+    human_duration,
+    human_size,
+    sanitize_filename,
+)
 from core.ytdlp import (
     PLATFORM_LABELS,
     ExtractionError,
@@ -404,6 +416,9 @@ async def api_prepare(
     cover_shape: str = Query("auto", pattern="^(auto|landscape|portrait|square)$"),
     ai_lyrics: bool = Query(False),
     ai_tags: bool = Query(False),
+    lyrics_sidecar: bool = Query(False),
+    subtitle: str | None = Query(None, pattern="^(srt|vtt)$"),
+    subtitle_lang: str | None = Query(None, max_length=24),
     title: str | None = None,
     artist: str | None = None,
     album: str | None = None,
@@ -442,6 +457,9 @@ async def api_prepare(
             use_ai_lyrics=ai_lyrics,
             use_ai_tags=ai_tags,
             filename=filename,
+            lyrics_sidecar=lyrics_sidecar,
+            subtitle_lang=subtitle_lang,
+            subtitle_format=subtitle,
         )
     except (ExtractionError, UnavailableError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
@@ -471,6 +489,9 @@ async def api_prepare(
         "cover_shape": cover_shape,
         "ai_lyrics": "1" if ai_lyrics else "0",
         "ai_tags": "1" if ai_tags else "0",
+        "lyrics_sidecar": "1" if lyrics_sidecar else "0",
+        "subtitle": subtitle,
+        "subtitle_lang": subtitle_lang,
         "filename": filename,
         **tags,
     }
@@ -478,10 +499,36 @@ async def api_prepare(
     # Keep this relative: works behind HTTPS reverse proxies without mixed content.
     download_url = f"/download?{query}"
 
+    summary = plan.summary()
+    sidecar_params = {
+        "url": url,
+        "ai": "1" if ai_lyrics else "0",
+        "filename": summary.get("lrc_filename"),
+        **tags,
+    }
+    lrc_url = ""
+    if summary.get("lyrics_sidecar"):
+        lrc_url = "/api/lrc?" + urlencode(
+            {key: value for key, value in sidecar_params.items() if value not in (None, "")}
+        )
+
+    subtitle_url = ""
+    if summary.get("subtitle"):
+        subtitle_url = "/api/subtitles?" + urlencode(
+            {
+                "url": url,
+                "lang": plan.subtitle_lang,
+                "format": plan.subtitle_format,
+                "filename": summary.get("subtitle_filename"),
+            }
+        )
+
     payload = {
         "ok": True,
-        "plan": plan.summary(),
+        "plan": summary,
         "download_url": download_url,
+        "lrc_url": lrc_url or None,
+        "subtitle_url": subtitle_url or None,
         "token": token or None,
     }
     return JSONResponse(payload)
@@ -594,6 +641,150 @@ async def api_tags(
 
 
 # --------------------------------------------------------------------------- #
+# Sidecar files (.lrc / subtitles)
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/lrc")
+async def api_lrc(
+    request: Request,
+    url: str = Query(..., min_length=3),
+    ai: bool = Query(False),
+    filename: str | None = Query(None, max_length=180),
+    title: str | None = None,
+    artist: str | None = None,
+    album: str | None = None,
+    composer: str | None = None,
+    genre: str | None = None,
+    year: str | None = None,
+    track: str | None = None,
+    disc: str | None = None,
+    copyright: str | None = None,
+    publisher: str | None = None,
+    isrc: str | None = None,
+):
+    """Return lyrics as a downloadable ``.lrc`` file.
+
+    The text comes from the same cached lookup used for embedding, so the
+    sidecar and the audio file can never disagree. Nothing is written to disk.
+    """
+    if not is_valid_url(url):
+        return JSONResponse(
+            {"ok": False, "error": "Not a supported video URL."}, status_code=400
+        )
+    tags = _collect_tags(
+        title, artist, album, composer, genre, year, track, disc, copyright, publisher, isrc
+    )
+    try:
+        info = await run_in_threadpool(get_info, url)
+        result = await run_in_threadpool(
+            resolve_lyrics, info, tags, int(info.get("duration") or 0), ai
+        )
+    except (ExtractionError, UnavailableError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+    except Exception:  # noqa: BLE001
+        logger.exception("LRC sidecar failed for %s", url)
+        return JSONResponse(
+            {"ok": False, "error": "Could not prepare the lyrics file."},
+            status_code=500,
+        )
+
+    text = ""
+    if result is not None and result.available:
+        text = result.synced or result.plain
+    if not text.strip():
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": (result.label if result is not None else "")
+                or "No lyrics are available for this link.",
+            },
+            status_code=404,
+        )
+
+    name = sanitize_filename(filename or "", 170)
+    if not name:
+        base = sanitize_filename(
+            str(info.get("title") or info.get("song_title") or "lyrics"), 150
+        )
+        name = f"{base}.lrc"
+    if not name.lower().endswith(".lrc"):
+        name = sanitize_filename(f"{name}.lrc", 180)
+
+    return Response(
+        content=text,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": content_disposition(name),
+            "Cache-Control": "no-store, no-transform",
+            "X-ReelRelay-Sidecar": "lyrics",
+        },
+    )
+
+
+@app.get("/api/subtitles")
+async def api_subtitles(
+    request: Request,
+    url: str = Query(..., min_length=3),
+    lang: str | None = Query(None, max_length=24),
+    format: str = Query("srt", pattern="^(srt|vtt)$"),
+    filename: str | None = Query(None, max_length=180),
+):
+    """Relay one caption language as a standalone SubRip or WebVTT file."""
+    if not is_valid_url(url):
+        return JSONResponse(
+            {"ok": False, "error": "Not a supported video URL."}, status_code=400
+        )
+    try:
+        info = await run_in_threadpool(get_info, url)
+        chosen = await run_in_threadpool(subtitles.find_track, info, lang)
+        if chosen is None:
+            return JSONResponse(
+                {"ok": False, "error": "That subtitle language is not available."},
+                status_code=404,
+            )
+        raw = await run_in_threadpool(subtitles.fetch, chosen, info)
+    except (ExtractionError, UnavailableError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
+    except Exception:  # noqa: BLE001
+        logger.exception("Subtitle sidecar failed for %s", url)
+        return JSONResponse(
+            {"ok": False, "error": "Could not fetch the subtitle track."},
+            status_code=500,
+        )
+
+    if format == "vtt":
+        text = await run_in_threadpool(subtitles.to_vtt, raw, chosen.ext)
+        media_type = "text/vtt; charset=utf-8"
+    else:
+        text = await run_in_threadpool(subtitles.to_srt, raw, chosen.ext)
+        media_type = "text/plain; charset=utf-8"
+    if not str(text or "").strip():
+        return JSONResponse(
+            {"ok": False, "error": "The subtitle track was empty."}, status_code=422
+        )
+
+    name = sanitize_filename(filename or "", 170)
+    if not name:
+        base = sanitize_filename(str(info.get("title") or "subtitles"), 140)
+        name = f"{base}.{chosen.code}.{format}"
+    if not name.lower().endswith(f".{format}"):
+        name = sanitize_filename(f"{name}.{format}", 180)
+
+    return Response(
+        content=text,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": content_disposition(name),
+            "Cache-Control": "no-store, no-transform",
+            "X-ReelRelay-Sidecar": "subtitle",
+            "X-ReelRelay-Subtitle-Language": chosen.code,
+            "X-ReelRelay-Subtitle-Automatic": "1" if chosen.automatic else "0",
+        },
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Streaming download
 # --------------------------------------------------------------------------- #
 
@@ -614,6 +805,9 @@ async def download(
     cover_shape: str = Query("auto", pattern="^(auto|landscape|portrait|square)$"),
     ai_lyrics: bool = Query(False),
     ai_tags: bool = Query(False),
+    lyrics_sidecar: bool = Query(False),
+    subtitle: str | None = Query(None, pattern="^(srt|vtt)$"),
+    subtitle_lang: str | None = Query(None, max_length=24),
     title: str | None = None,
     artist: str | None = None,
     album: str | None = None,
@@ -668,6 +862,9 @@ async def download(
             use_ai_lyrics=ai_lyrics,
             use_ai_tags=ai_tags,
             filename=filename,
+            lyrics_sidecar=lyrics_sidecar,
+            subtitle_lang=subtitle_lang,
+            subtitle_format=subtitle,
         )
         if token:
             progress.create(

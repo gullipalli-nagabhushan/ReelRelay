@@ -9,6 +9,21 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Lyrics sidecars in the web and Android apps. An extras card above the format
+  tabs can save the resolved lyrics as a `.lrc` file next to the download, so
+  players that read timed lyrics can display them without touching the media
+  file. The sidecar uses the media's base name, follows a renamed download, and
+  works even when tag embedding is off or the container cannot hold lyrics (WAV,
+  video). On Android it is published beside the saved file in
+  `Downloads/ReelRelay`, and playlist downloads write one per entry.
+- Subtitle sidecars in the web and Android apps. Video links list their manual
+  and auto-generated captions by language, and one track can be saved as a
+  separate `.srt` or `.vtt` file next to the media. Caption URLs are fetched with
+  the page's headers so login-gated tracks work, WebVTT and JSON3 sources are
+  converted when SubRip is selected, and nothing is burned into the video. The
+  preview confirms the exact companion filename before the transfer starts.
+  Caption codes are normalised to their base language, so Facebook's `hi_FB`
+  track is listed as Hindi and fetched correctly.
 - The Windows launcher now keeps ReelRelay running in the background. The
   desktop shortcut opens a console that streams the server log and live
   requests, with no "press Enter" prompt; closing that window leaves the app
@@ -183,6 +198,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Facebook reels whose muxed MP4s omit codec and dimension metadata now appear
+  as playable progressive video instead of being dropped. Video and audio
+  downloads for those links work again, audio profiles are extracted from the
+  video track, and the auto-generated caption track is listed and downloadable.
 - Android no longer downloads a row that is already marked **Downloaded**. Both
   the ViewModel and the row buttons consult a completed-format key, so tapping a
   green row is a no-op instead of starting the same file again.

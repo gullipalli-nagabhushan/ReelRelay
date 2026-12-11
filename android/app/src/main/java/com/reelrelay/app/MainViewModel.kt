@@ -40,6 +40,12 @@ data class MainUiState(
     val coverShape: String = "auto",
     /** Images-tab crop: "auto" keeps the original photo; others centre-crop it. */
     val imageShape: String = "auto",
+    /** Look up and attach lyrics (tags + a `.lrc` sidecar). */
+    val saveLyrics: Boolean = false,
+    /** Save one caption track as a separate subtitle file. */
+    val saveSubtitles: Boolean = false,
+    val subtitleCode: String = "",
+    val subtitleFormat: String = "srt",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -202,6 +208,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(imageShape = shape) }
     }
 
+    /** Companion-file toggles, applied to the next video/audio download. */
+    fun setSaveLyrics(enabled: Boolean) {
+        if (enabled == _state.value.saveLyrics) return
+        _state.update { it.copy(saveLyrics = enabled) }
+    }
+
+    fun setSaveSubtitles(enabled: Boolean) {
+        if (enabled == _state.value.saveSubtitles) return
+        _state.update { it.copy(saveSubtitles = enabled) }
+    }
+
+    fun setSubtitleLanguage(code: String) {
+        if (code == _state.value.subtitleCode) return
+        _state.update { it.copy(subtitleCode = code) }
+    }
+
+    fun setSubtitleFormat(format: String) {
+        val normalised = if (format == "vtt") "vtt" else "srt"
+        if (normalised == _state.value.subtitleFormat) return
+        _state.update { it.copy(subtitleFormat = normalised) }
+    }
+
     /**
      * Starts one format chosen from a Video or Audio row.
      *
@@ -245,7 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val playlistName = customName?.takeIf {
                         it != sanitizeFileName(info.title) && it != info.title
                     }
-                    downloadPlaylist(playlist, choice, processId, settings, key, playlistName)
+                    downloadPlaylist(playlist, choice, processId, settings, key, playlistName, extrasFor(snapshot, info))
                 } else {
                     downloadSingle(
                         url,
@@ -256,6 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         settings,
                         key,
                         customName,
+                        extrasFor(snapshot, info),
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -417,13 +446,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settings: DownloadSettings,
         key: String,
         fileName: String? = null,
+        extras: DownloadExtras = DownloadExtras(),
     ) {
         var produced: File? = null
         var lastPercent = -1
         var lastStatusAt = 0L
         try {
             val cookies = cookiesPath()
-            val file = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 repository.download(
                     url,
                     title,
@@ -432,7 +462,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     cookies,
                     meta,
                     settings,
-                    fileName
+                    fileName,
+                    extras,
                 ) { progress, eta, line ->
                     // Segment workers report every few kilobytes; rendering a
                     // whole screen for each one is what made the UI stutter.
@@ -450,6 +481,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            val file = result.media
             produced = file
             _state.update {
                 it.copy(
@@ -460,6 +492,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             val uri = withContext(Dispatchers.IO) { MediaPublisher.publish(app, file) }
+            val companions = withContext(Dispatchers.IO) {
+                result.sidecars.count { sidecar -> MediaPublisher.publish(app, sidecar) != null }
+            }
             val location = uri?.let { MediaPublisher.locationOf(app, it) }
             _state.update {
                 it.copy(
@@ -467,7 +502,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     progress = 100,
                     indeterminate = false,
                     status = if (uri != null) {
-                        "Downloaded · ${location ?: "Downloads/ReelRelay"}"
+                        buildString {
+                            append("Downloaded · ${location ?: "Downloads/ReelRelay"}")
+                            if (companions > 0) append(" · +$companions companion file(s)")
+                        }
                     } else {
                         "The file could not be saved."
                     },
@@ -479,6 +517,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } finally {
             produced?.parentFile?.deleteRecursively()
         }
+    }
+
+    /** Companion files requested in the extras card for the next download. */
+    private fun extrasFor(state: MainUiState, info: MediaSummary): DownloadExtras {
+        val caption = if (state.saveSubtitles) info.caption(state.subtitleCode) else null
+        return DownloadExtras(
+            saveLyrics = state.saveLyrics,
+            subtitle = caption,
+            subtitleFormat = state.subtitleFormat,
+            subtitleHeaders = info.httpHeaders,
+        )
     }
 
     /**
@@ -493,12 +542,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settings: DownloadSettings,
         key: String,
         fileName: String? = null,
+        extras: DownloadExtras = DownloadExtras(),
     ) {
         val total = listing.entries.size
         val cookies = cookiesPath()
         val customBase = fileName?.takeIf { it.isNotBlank() }?.let(::sanitizeFileName)
         var saved = 0
         var overall = 0
+        var companions = 0
         val failed = mutableListOf<String>()
 
         for ((index, entry) in listing.entries.withIndex()) {
@@ -525,7 +576,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     coverShape = _state.value.coverShape,
                 )
                 val entryName = customBase?.let { "$it ${index + 1}" }
-                val file = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     repository.download(
                         entry.url,
                         entry.title,
@@ -534,7 +585,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cookies,
                         meta,
                         settings,
-                        entryName
+                        entryName,
+                        extras,
                     ) { p, _, _ ->
                         val percent = p.coerceIn(0f, 100f).toInt()
                         val now = System.currentTimeMillis()
@@ -554,6 +606,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                val file = result.media
                 produced = file
                 _state.update {
                     it.copy(
@@ -563,6 +616,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val uri = withContext(Dispatchers.IO) { MediaPublisher.publish(app, file) }
+                companions += withContext(Dispatchers.IO) {
+                    result.sidecars.count { sidecar -> MediaPublisher.publish(app, sidecar) != null }
+                }
                 if (uri != null) saved++ else failed += entry.title
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -579,6 +635,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val kind = if (audioOnly) "audio files" else "files"
         val message = buildString {
             append("Downloaded $saved of $total $kind to Downloads/ReelRelay")
+            if (companions > 0) append(" · +$companions companion file(s)")
             if (failed.isNotEmpty()) {
                 append(". Skipped ")
                 append(failed.take(3).joinToString(", "))

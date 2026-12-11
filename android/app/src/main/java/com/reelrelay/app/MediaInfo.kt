@@ -20,6 +20,49 @@ data class MediaThumbnail(
     val height: Int = 0,
 )
 
+/** One subtitle/caption track exposed by yt-dlp. */
+data class MediaCaption(
+    val code: String,
+    val name: String,
+    val url: String,
+    val ext: String,
+    val automatic: Boolean = false,
+) {
+    override fun toString(): String = if (automatic) "$name (auto)" else name
+}
+
+/** Caption entry, from a `subtitles`/`automatic_captions` map. */
+private data class CaptionEntry(val url: String, val ext: String)
+
+private val CAPTION_EXT_ORDER = listOf("vtt", "srt", "json3", "srv3", "srv2", "srv1", "ttml")
+
+private val CAPTION_NAMES = mapOf(
+    "en" to "English",
+    "de" to "German",
+    "es" to "Spanish",
+    "fr" to "French",
+    "hi" to "Hindi",
+    "id" to "Indonesian",
+    "it" to "Italian",
+    "ja" to "Japanese",
+    "ko" to "Korean",
+    "nl" to "Dutch",
+    "pl" to "Polish",
+    "pt" to "Portuguese",
+    "ru" to "Russian",
+    "sv" to "Swedish",
+    "tr" to "Turkish",
+    "uk" to "Ukrainian",
+    "vi" to "Vietnamese",
+    "zh" to "Chinese",
+    "ar" to "Arabic",
+)
+
+/** Languages that are not spoken subtitles, mirroring the desktop filter. */
+private val SKIPPED_CAPTION_CODES = setOf(
+    "live_chat", "live_chat_replay", "storyboard", "sb0", "sb1", "sb2",
+)
+
 data class MediaFormat(
     val formatId: String? = null,
     val ext: String? = null,
@@ -56,6 +99,10 @@ data class MediaInfo(
     val formats: List<MediaFormat> = emptyList(),
     val entries: List<MediaInfo> = emptyList(),
     val playlistTitle: String? = null,
+    /** Manual and automatic caption tracks, already flattened. */
+    val captions: List<MediaCaption> = emptyList(),
+    /** Music/source tags yt-dlp exposes on the payload. */
+    val metadata: Map<String, String> = emptyMap(),
 ) {
     /** Carousel/playlist children, or this object for a normal link. */
     val allEntries: List<MediaInfo> get() = entries.ifEmpty { listOf(this) }
@@ -94,7 +141,78 @@ private fun mediaInfo(node: JsonNode): MediaInfo? {
             if (child.isObject) mediaInfo(child) else null
         },
         playlistTitle = node.text("playlist_title"),
+        captions = captions(node.path("subtitles"), automatic = false) +
+            captions(node.path("automatic_captions"), automatic = true),
+        metadata = metadata(node),
     )
+}
+
+/**
+ * Flatten one caption map into tracks, reducing `en-orig`/`a.en`/`zh-Hans`
+ * to a base language code and dropping non-spoken tracks.
+ */
+private fun captions(node: JsonNode, automatic: Boolean): List<MediaCaption> {
+    if (!node.isObject) return emptyList()
+    val out = mutableListOf<MediaCaption>()
+    node.fields().forEach { (raw, entries) ->
+        val code = baseCaptionCode(raw)
+        if (code.isEmpty()) return@forEach
+        val entry = bestCaptionEntry(entries) ?: return@forEach
+        out += MediaCaption(
+            code = code,
+            name = CAPTION_NAMES[code] ?: code.uppercase(Locale.US),
+            url = entry.url,
+            ext = entry.ext,
+            automatic = automatic,
+        )
+    }
+    return out
+}
+
+internal fun baseCaptionCode(raw: String): String {
+    val value = raw.trim().lowercase(Locale.US)
+    val base = value.substringAfterLast('.').substringBefore('-')
+    if (base in SKIPPED_CAPTION_CODES) return ""
+    // Facebook appends the source to its codes (hi_FB); hi is the language.
+    return base.substringBefore('_')
+}
+
+private fun bestCaptionEntry(node: JsonNode): CaptionEntry? {
+    if (!node.isArray) return null
+    val entries = node.mapNotNull { item ->
+        if (!item.isObject) return@mapNotNull null
+        val url = item.text("url") ?: return@mapNotNull null
+        CaptionEntry(url, (item.text("ext") ?: "vtt").lowercase(Locale.US))
+    }
+    if (entries.isEmpty()) return null
+    for (ext in CAPTION_EXT_ORDER) {
+        entries.firstOrNull { it.ext == ext }?.let { return it }
+    }
+    return entries.first()
+}
+
+/** Common music/source tags, keeping only non-blank string values. */
+private fun metadata(node: JsonNode): Map<String, String> {
+    val keys = listOf(
+        "artist",
+        "creator",
+        "track",
+        "album",
+        "release_year",
+        "genre",
+        "composer",
+        "publisher",
+        "copyright",
+        "isrc",
+        "track_number",
+        "disc_number",
+    )
+    val map = LinkedHashMap<String, String>()
+    for (key in keys) {
+        val value = node.text(key)?.trim().orEmpty()
+        if (value.isNotEmpty()) map[key] = value
+    }
+    return map
 }
 
 private fun thumbnail(node: JsonNode): MediaThumbnail? {

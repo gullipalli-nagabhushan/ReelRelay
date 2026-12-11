@@ -508,6 +508,7 @@ def describe(
     embedded: bool | None = None,
     detail: str = "",
     synchronized: bool = False,
+    sidecar: bool = False,
 ) -> dict[str, Any]:
     """Turn a lookup result into a small, UI-friendly status object.
 
@@ -516,6 +517,7 @@ def describe(
     caller only wants to show availability (the format cards), ``True`` when the
     lyrics will be written into the file, and ``False`` when the chosen format
     cannot store them. ``synchronized`` says whether timed LRC lines exist.
+    ``sidecar`` says a separate ``.lrc`` file will be saved next to the audio.
     """
     available = bool(text)
     label = detail or _LABELS.get(source, "Lyrics status is unknown.")
@@ -526,11 +528,14 @@ def describe(
             label += " They will be embedded in this file."
         elif embedded is False:
             label += " This file cannot store them."
+        if sidecar:
+            label += " A .lrc file will be saved next to the download."
     return {
         "status": source,
         "available": available,
         "embedded": bool(available and embedded is True),
         "synchronized": bool(available and synchronized),
+        "sidecar": bool(available and sidecar),
         "characters": len(text),
         "label": label,
     }

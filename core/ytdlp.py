@@ -1145,6 +1145,11 @@ def _caption_codes(block: Any) -> list[str]:
         if not code:
             continue
         base = code.split(".")[-1].split("-")[0]
+        if base in _SKIP_CAPTIONS:
+            continue
+        # Facebook appends the source to its codes (``hi_FB``); the base
+        # language is still Hindi.
+        base = base.split("_")[0]
         if not base or base in _SKIP_CAPTIONS or base in codes:
             continue
         codes.append(base)
@@ -1212,8 +1217,32 @@ def _usable_format(fmt: dict[str, Any]) -> bool:
     return True
 
 
+def _unknown_progressive(fmt: dict[str, Any]) -> bool:
+    """Recognise Facebook's muxed ``hd``/``sd`` MP4s without codec metadata.
+
+    Some Facebook reels are exposed as direct MP4 files whose ``vcodec``,
+    ``acodec`` and dimensions are all missing. They are still playable files
+    with audio, so hiding them would leave the link with no download rows.
+    """
+    return (
+        fmt.get("vcodec") in (None, "none")
+        and fmt.get("acodec") in (None, "none")
+        and str(fmt.get("format_id") or "").strip().lower() in ("hd", "sd")
+        and str(fmt.get("ext") or "").strip().lower() in ("mp4", "m4v", "mov")
+    )
+
+
+def is_muxed_video(fmt: dict[str, Any]) -> bool:
+    """True when ``fmt`` is a video file that already carries its own audio."""
+    return fmt.get("vcodec") not in (None, "none") or _unknown_progressive(fmt)
+
+
 def _is_video(fmt: dict[str, Any]) -> bool:
-    return _usable_format(fmt) and fmt.get("vcodec") not in (None, "none") and bool(fmt.get("height"))
+    if not _usable_format(fmt):
+        return False
+    if _unknown_progressive(fmt):
+        return True
+    return fmt.get("vcodec") not in (None, "none") and bool(fmt.get("height"))
 
 
 def _display_height(fmt: dict[str, Any]) -> int:
@@ -1222,7 +1251,11 @@ def _display_height(fmt: dict[str, Any]) -> int:
     width = int(fmt.get("width") or 0)
     if height and width:
         return min(height, width)
-    return height
+    if height:
+        return height
+    if _unknown_progressive(fmt):
+        return 720 if str(fmt.get("format_id") or "").lower() == "hd" else 360
+    return 0
 
 
 def _is_vertical(fmt: dict[str, Any]) -> bool:
@@ -1309,7 +1342,11 @@ def _best_progressive_video(info: dict[str, Any]) -> dict[str, Any] | None:
     candidates = [
         fmt
         for fmt in (info.get("formats") or [])
-        if _is_video(fmt) and fmt.get("acodec") not in (None, "none")
+        if _is_video(fmt)
+        and (
+            fmt.get("acodec") not in (None, "none")
+            or _unknown_progressive(fmt)
+        )
     ]
     if not candidates:
         return None
@@ -1369,7 +1406,7 @@ def build_video_options(info: dict[str, Any]) -> list[dict[str, Any]]:
 
         if config.FFMPEG_OK:
             for fmt in group:
-                if fmt.get("acodec") not in (None, "none"):
+                if fmt.get("acodec") not in (None, "none") or _unknown_progressive(fmt):
                     continue
                 family = _codec_family(fmt)
                 if family == "other":
@@ -1435,7 +1472,10 @@ def build_video_options(info: dict[str, Any]) -> list[dict[str, Any]]:
             progressive = [
                 fmt
                 for fmt in group
-                if fmt.get("acodec") not in (None, "none")
+                if (
+                    fmt.get("acodec") not in (None, "none")
+                    or _unknown_progressive(fmt)
+                )
                 and (config.FFMPEG_OK or _is_direct(fmt))
             ]
             if progressive:
@@ -1923,6 +1963,19 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
         text=lyrics_result.plain,
         synchronized=lyrics_result.synchronized,
     )
+    captions_status = caption_summary(info)
+    manual_codes = _caption_codes(info.get("subtitles"))
+    automatic_codes = [
+        code for code in _caption_codes(info.get("automatic_captions"))
+        if code not in manual_codes
+    ]
+    captions_status["options"] = ([
+        {"code": code, "name": _caption_name(code), "automatic": False}
+        for code in manual_codes
+    ] + [
+        {"code": code, "name": _caption_name(code), "automatic": True}
+        for code in automatic_codes
+    ])[:80]
     try:
         ai_status = ai_lyrics.availability(info)
     except Exception:  # noqa: BLE001 - availability is informational
@@ -1974,6 +2027,7 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
             "ffmpeg_ok": config.FFMPEG_OK,
             "tags": tags,
             "lyrics": lyrics_status,
+            "captions": captions_status,
             "ai_lyrics": ai_status,
             # The Audio tab preselects this shape; the server resolves "auto"
             # again when the user actually downloads.
