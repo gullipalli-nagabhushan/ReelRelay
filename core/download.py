@@ -435,8 +435,8 @@ def resolve_lyrics(
     """Return lyrics for embedding and/or an ``.lrc`` sidecar.
 
     Shared by the planner and ``/api/lrc`` so the audio file and its sidecar
-    always contain exactly the same text. ``use_ai`` is the explicit Groq
-    opt-in; a failure never blocks the download.
+    start from the same lookup. ``use_ai`` is the explicit Groq opt-in for
+    transcription. A failure never blocks the download.
     """
     try:
         if use_ai:
@@ -718,7 +718,9 @@ def plan_audio(
             detail="The original stream is sent untouched, so no tags or lyrics are added.",
         )
         if lyrics_sidecar:
-            result = resolve_lyrics(info, tags, duration, use_ai=use_ai_lyrics)
+            result = resolve_lyrics(
+                info, tags, duration, use_ai=use_ai_lyrics
+            )
             if result is not None and result.available:
                 lrc_text = result.synced or result.plain
                 notes.append(
@@ -811,7 +813,9 @@ def plan_audio(
             detail="WAV has no lyrics field, so lyrics are not added.",
         )
     elif embedding or lyrics_sidecar:
-        result = resolve_lyrics(info, tags, duration, use_ai=use_ai_lyrics)
+        result = resolve_lyrics(
+            info, tags, duration, use_ai=use_ai_lyrics
+        )
         if result is None:
             lyrics_status = lyrics.describe(lyrics.SOURCE_ERROR)
         elif result.available:

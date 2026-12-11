@@ -182,6 +182,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   source aspect ratio, so a wide thumbnail stays landscape instead of being
   forced into a square. The server crops the artwork with ffmpeg and the Android
   app crops it with its own decoder before embedding.
+- Phonetic lyrics in saved `.lrc` sidecars. When the resolved lyrics use a
+  non-Latin script, the web app asks Groq to spell each line with English letters
+  exactly as it sounds — transliteration, never translation. Timings and blank
+  lines are preserved, Latin-script words are left alone, and the original text
+  is kept if Groq is unavailable. Embedded tags and the on-screen preview keep
+  the original script; only the explicit `.lrc` save is romanized. Android does
+  the same with the Groq key stored in Settings.
 
 ### Changed
 
@@ -202,6 +209,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Saved lyrics files keep the `.lrc` extension instead of becoming
+  `.lrc.txt`. The sidecar response is served as a generic download, and the
+  browser is given the exact `.lrc` filename for both the automatic companion
+  save and the **Save .lrc** button, so the extension is no longer inferred from
+  the response's text type.
 - Lyrics always stay in the song's original language and script. A description
   that lists the original text followed by an "English translation" or
   "Romanized"/"Transliteration" block no longer writes the translated section to

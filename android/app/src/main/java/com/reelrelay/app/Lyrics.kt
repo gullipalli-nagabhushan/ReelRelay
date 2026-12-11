@@ -2,10 +2,15 @@ package com.reelrelay.app
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * On-device lyrics lookup, mirroring the desktop rules.
@@ -13,12 +18,25 @@ import java.util.Locale
  * Only explicit, factual sources are used: a conservative "Lyrics" block in the
  * description, then LRCLIB matched by title, artist and duration. Nothing is
  * invented, and the lookup only runs when the user asks to save or embed
- * lyrics. Groq transcription is intentionally not used on Android yet.
+ * lyrics. A saved `.lrc` may also be romanized phonetically with the Groq key
+ * stored in Settings; the words are never translated.
  */
 object Lyrics {
 
     private const val MAX_LYRICS = 15_000
     private const val SEARCH_URL = "https://lrclib.net/api/search"
+    private const val GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+    private const val GROQ_TEXT_MODEL = "openai/gpt-oss-20b"
+    private const val ROMANIZE_SYSTEM =
+        "You romanize song lyrics into Latin letters (the English alphabet) " +
+            "exactly as they sound when sung. This is transliteration, not " +
+            "translation: do not translate the meaning, do not explain, and do " +
+            "not add, drop or reorder words. Keep English or already Latin-script " +
+            "words unchanged, and keep [unclear] markers. Return one JSON object " +
+            "with a \"lines\" array that has exactly one string for every input " +
+            "line, in the same order. Keep blank lines blank. Never merge or " +
+            "split lines. If a word cannot be romanized, keep it as written."
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     enum class Source { DESCRIPTION, LRCLIB, NONE, ERROR }
 
@@ -67,6 +85,9 @@ object Lyrics {
     private val STAMP = Regex("^\\s*\\[\\d{1,2}:\\d{2}(?:[.,]\\d{1,3})?]\\s*")
     private val URL_ONLY = Regex("^\\s*(?:https?://|www\\.)\\S+\\s*$", RegexOption.IGNORE_CASE)
     private val LRC_STAMP = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+    private val LRC_PREFIX = Regex(
+        "^((?:\\[\\d{1,3}:\\d{2}(?:[.,]\\d{1,3})?])+)(.*)$"
+    )
     private val BRACKETS = Regex("[\\[(\\{][^)\\]}]*[)\\]}]")
     private val NOISE = Regex(
         "\\b(instrumental|karaoke|tribute|cover|remix|reprise|acoustic|live|" +
@@ -153,6 +174,129 @@ object Lyrics {
             text = text.substring(0, if (cut > MAX_LYRICS / 2) cut else MAX_LYRICS).trimEnd()
         }
         return text
+    }
+
+    // ---------------------------------------------------- Groq romanization --
+
+    /**
+     * True when the text uses a non-Latin script that is worth romanizing.
+     *
+     * Short Latin snippets, digits and punctuation do not trigger a request.
+     */
+    internal fun needsRomanization(text: String): Boolean {
+        var letters = 0
+        var nonLatin = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (Character.isLetter(codePoint)) {
+                letters += 1
+                val script = Character.UnicodeScript.of(codePoint)
+                if (
+                    script != Character.UnicodeScript.LATIN &&
+                    script != Character.UnicodeScript.INHERITED &&
+                    script != Character.UnicodeScript.COMMON
+                ) {
+                    nonLatin += 1
+                }
+            }
+            index += Character.charCount(codePoint)
+        }
+        return nonLatin >= 8 && letters > 0 && nonLatin.toDouble() / letters >= 0.2
+    }
+
+    /**
+     * Spell non-Latin lyrics with English letters exactly as they sound.
+     *
+     * This is transliteration, not translation: words and their order stay the
+     * same, LRC timestamps stay in place, and Latin-script lines are untouched.
+     * A blank key, a failed request or an unexpected line count returns [text]
+     * unchanged, so a sidecar never loses lyrics.
+     */
+    internal fun romanize(
+        key: String,
+        text: String,
+        endpoint: String = GROQ_URL,
+    ): String {
+        if (key.isBlank() || text.isBlank() || !needsRomanization(text)) return text
+
+        val prefixes = ArrayList<String>()
+        val lines = ArrayList<String>()
+        for (line in text.replace("\r\n", "\n").split("\n")) {
+            val match = LRC_PREFIX.matchEntire(line)
+            if (match != null) {
+                prefixes += match.groupValues[1]
+                lines += match.groupValues[2]
+            } else {
+                prefixes += ""
+                lines += line
+            }
+        }
+
+        return try {
+            val body = MAPPER.createObjectNode().apply {
+                put("model", GROQ_TEXT_MODEL)
+                put("temperature", 0)
+                putObject("response_format").put("type", "json_object")
+                putArray("messages").apply {
+                    addObject().put("role", "system").put("content", ROMANIZE_SYSTEM)
+                    addObject().put("role", "user").put(
+                        "content",
+                        MAPPER.writeValueAsString(mapOf("lines" to lines)),
+                    )
+                }
+            }
+            val request = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $key")
+                .header("Accept", "application/json")
+                .post(MAPPER.writeValueAsBytes(body).toRequestBody(JSON_MEDIA))
+                .build()
+            val client = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .callTimeout(60, TimeUnit.SECONDS)
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return text
+                val answer = MAPPER.readTree(response.body?.string().orEmpty())
+                    .path("choices").path(0).path("message").path("content")
+                    .asText("")
+                val returned = parseLines(answer)
+                if (returned == null || returned.size != lines.size) return text
+                val romanized = lines.indices.map { index ->
+                    val source = lines[index]
+                    val value = returned[index].trim()
+                    when {
+                        source.isBlank() -> ""
+                        value.isBlank() -> return text
+                        else -> value
+                    }
+                }
+                prefixes.indices.joinToString("\n") { index ->
+                    prefixes[index] + romanized[index]
+                }
+            }
+        } catch (_: Exception) {
+            text
+        }
+    }
+
+    /** Extract the ``lines`` array from a JSON object, tolerating code fences. */
+    private fun parseLines(content: String): List<String>? {
+        var text = content.trim()
+        if (text.startsWith("```")) {
+            text = text.removePrefix("```json").removePrefix("```")
+                .removeSuffix("```").trim()
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        val node = runCatching { MAPPER.readTree(text.substring(start, end + 1)) }
+            .getOrNull() ?: return null
+        val array = node.path("lines")
+        if (!array.isArray) return null
+        return array.map { it.asText("") }
     }
 
     // ------------------------------------------------------------- LRCLIB --

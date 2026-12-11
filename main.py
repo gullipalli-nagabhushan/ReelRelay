@@ -678,8 +678,17 @@ async def api_lrc(
     try:
         info = await run_in_threadpool(get_info, url)
         result = await run_in_threadpool(
-            resolve_lyrics, info, tags, int(info.get("duration") or 0), ai
+            resolve_lyrics,
+            info,
+            tags,
+            int(info.get("duration") or 0),
+            use_ai=ai,
         )
+        # A saved .lrc is meant for singing along, so non-Latin lyrics are
+        # spelled phonetically in English letters. This is transliteration,
+        # never translation; the original text is kept if Groq is unavailable.
+        if result is not None:
+            result = await run_in_threadpool(ai_lyrics.romanize, result)
     except (ExtractionError, UnavailableError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)
     except Exception:  # noqa: BLE001
@@ -713,7 +722,10 @@ async def api_lrc(
 
     return Response(
         content=text,
-        media_type="text/plain; charset=utf-8",
+        # A generic binary type keeps download managers from appending
+        # ".txt" to the sidecar: the filename in Content-Disposition ends in
+        # ".lrc" and must stay that way.
+        media_type="application/octet-stream",
         headers={
             "Content-Disposition": content_disposition(name),
             "Cache-Control": "no-store, no-transform",
@@ -758,7 +770,7 @@ async def api_subtitles(
         media_type = "text/vtt; charset=utf-8"
     else:
         text = await run_in_threadpool(subtitles.to_srt, raw, chosen.ext)
-        media_type = "text/plain; charset=utf-8"
+        media_type = "application/x-subrip; charset=utf-8"
     if not str(text or "").strip():
         return JSONResponse(
             {"ok": False, "error": "The subtitle track was empty."}, status_code=422

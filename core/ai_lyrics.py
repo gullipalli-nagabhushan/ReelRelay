@@ -37,7 +37,9 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any, Iterator
 
 import httpx
@@ -52,6 +54,21 @@ _MIN_LYRICS = 20
 _MAX_DESCRIPTION = 12_000
 _ERROR_TTL = 60.0
 _SEGMENT_CHUNK = 80
+_NON_LATIN_MIN = 8
+_NON_LATIN_RATIO = 0.2
+_LRC_PREFIX = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.,]\d{1,3})?\])+)(.*)$")
+_ROMANIZE_SYSTEM = (
+    "You romanize song lyrics into Latin letters (the English alphabet) exactly "
+    "as they sound when sung. This is transliteration, not translation: do not "
+    "translate the meaning, do not explain, and do not add, drop or reorder "
+    "words. Keep English or already Latin-script words unchanged, and keep "
+    "[unclear] markers. Return one JSON object with a \"lines\" array that has "
+    "exactly one string for every input line, in the same order. When the input "
+    "also has a \"synced\" array, return a \"synced\" array with exactly one "
+    "string for every input synced line, in the same order. Keep blank lines "
+    "blank. Never merge or split lines. If a word cannot be romanized, keep it "
+    "as written."
+)
 _TAG_FIELDS = (
     "album",
     "year",
@@ -883,6 +900,119 @@ def _preserves_words(raw: str, formatted: str, *, per_line: bool = False) -> boo
     extra = set(formatted_tokens) - set(raw_tokens) - {"unclear"}
     allowed = max(3, int(len(set(formatted_tokens)) * 0.08))
     return len(extra) <= allowed
+
+
+# --------------------------------------------------------------------------- #
+# Phonetic romanization (GPT OSS 20B)
+# --------------------------------------------------------------------------- #
+
+
+def _needs_romanization(text: str) -> bool:
+    """True when the lyrics use a non-Latin script that should be romanized."""
+    letters = [char for char in str(text or "") if char.isalpha()]
+    if not letters:
+        return False
+    non_latin = sum(
+        1
+        for char in letters
+        if not unicodedata.name(char, "").startswith("LATIN")
+    )
+    return (
+        non_latin >= _NON_LATIN_MIN
+        and non_latin / len(letters) >= _NON_LATIN_RATIO
+    )
+
+
+def _romanized_lines(value: Any, original: list[str]) -> list[str] | None:
+    """Accept a romanization only when it returns one line per input line."""
+    if not isinstance(value, list) or len(value) != len(original):
+        return None
+    output: list[str] = []
+    for source, item in zip(original, value):
+        text = str(item or "").strip()
+        if source.strip() and not text:
+            return None
+        output.append(text if source.strip() else "")
+    return output
+
+
+def romanize(result: lyrics.Result) -> lyrics.Result:
+    """Turn non-Latin lyrics into phonetic Latin letters without translating.
+
+    This is how the words are read, not what they mean: each line is spelled
+    with English letters so a listener can sing along. The language is
+    preserved. A missing key, a failed request or an unexpected line count
+    keeps the original lyrics rather than losing text. The shared lyrics cache
+    is never modified, so an embedded copy can stay in the original script.
+    """
+    if (
+        not result.available
+        or not config.AI_LYRICS_ENABLED
+        or not config.GROQ_API_KEY
+        or not _needs_romanization(result.plain)
+    ):
+        return result
+
+    plain_lines = result.plain.split("\n")
+    synced_prefixes: list[str] = []
+    synced_lines: list[str] = []
+    if result.synced:
+        for line in result.synced.split("\n"):
+            match = _LRC_PREFIX.match(line)
+            if match:
+                synced_prefixes.append(match.group(1))
+                synced_lines.append(match.group(2))
+            else:
+                synced_prefixes.append("")
+                synced_lines.append(line)
+
+    request: dict[str, list[str]] = {"lines": plain_lines}
+    if synced_lines:
+        request["synced"] = synced_lines
+    hint = f"Language: {result.language}\n" if result.language else ""
+    try:
+        content = _chat(
+            [
+                {"role": "system", "content": _ROMANIZE_SYSTEM},
+                {
+                    "role": "user",
+                    "content": hint + json.dumps(request, ensure_ascii=False),
+                },
+            ]
+        )
+        data = _json_object(content)
+    except GroqError as exc:
+        logger.info("Lyrics romanization failed: %s", exc)
+        return result
+
+    romanized = _romanized_lines(data.get("lines"), plain_lines)
+    if romanized is None:
+        logger.info("Lyrics romanization returned an unexpected line count")
+        return result
+
+    synced = ""
+    if synced_lines:
+        mapped = _romanized_lines(data.get("synced"), synced_lines)
+        if mapped is None:
+            logger.info("Lyrics romanization returned an unexpected synced line count")
+            return result
+        synced = "\n".join(
+            prefix + text for prefix, text in zip(synced_prefixes, mapped)
+        )
+
+    plain = "\n".join(romanized)
+    label = result.label or lyrics.describe(
+        result.source, text=result.plain
+    ).get("label", "")
+    label = (
+        f"{label} Romanized into English letters without translation."
+    ).strip()
+    return replace(
+        result,
+        plain=plain,
+        synced=synced,
+        label=label,
+    )
 
 
 # --------------------------------------------------------------------------- #

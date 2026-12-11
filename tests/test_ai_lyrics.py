@@ -211,6 +211,98 @@ def test_formatter_cannot_translate_a_line(
     assert "strangers to love" not in result.plain
 
 
+def test_non_latin_lyrics_are_romanized_for_a_sidecar(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = "காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்"
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain=original,
+        synced=(
+            "[00:01.00]காதல் என்பது ஒரு பூ\n"
+            "[00:05.00]அது வாடினாலும் மணம் வீசும்"
+        ),
+        language="ta",
+    )
+    prompts: list[list[dict[str, str]]] = []
+
+    def chat(messages: list[dict[str, str]]) -> str:
+        prompts.append(messages)
+        return (
+            '{"lines": ["kaadhal enbadhu oru poo", '
+            '"athu vaadinaalum manam veesum"], '
+            '"synced": ["kaadhal enbadhu oru poo", '
+            '"athu vaadinaalum manam veesum"]}'
+        )
+
+    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+
+    romanized = ai_lyrics.romanize(result)
+
+    assert romanized.plain == (
+        "kaadhal enbadhu oru poo\nathu vaadinaalum manam veesum"
+    )
+    assert romanized.synced.splitlines() == [
+        "[00:01.00]kaadhal enbadhu oru poo",
+        "[00:05.00]athu vaadinaalum manam veesum",
+    ]
+    # The words are read, not translated, and the shared cache keeps the
+    # original script so an embedded copy is unaffected.
+    assert result.plain == original
+    system = prompts[0][0]["content"]
+    assert "transliteration, not translation" in system
+    assert "exactly as they sound" in system
+
+
+def test_latin_lyrics_are_never_sent_to_groq(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="nous ne sommes pas des étrangers à l'amour",
+    )
+
+    def fail(*args, **kwargs):
+        raise AssertionError("Latin-script lyrics must not be romanized")
+
+    monkeypatch.setattr(ai_lyrics, "_chat", fail)
+
+    assert ai_lyrics.romanize(result) is result
+
+
+def test_failed_romanization_keeps_the_original_script(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்",
+        synced="[00:01.00]காதல் என்பது ஒரு பூ",
+    )
+
+    def fail(messages):
+        raise ai_lyrics.GroqError("Groq is busy.")
+
+    monkeypatch.setattr(ai_lyrics, "_chat", fail)
+
+    assert ai_lyrics.romanize(result) is result
+
+
+def test_romanization_rejects_a_mismatched_line_count(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்",
+    )
+    monkeypatch.setattr(
+        ai_lyrics,
+        "_chat",
+        lambda messages: '{"lines": ["kaadhal enbadhu oru poo"]}',
+    )
+
+    assert ai_lyrics.romanize(result) is result
+
+
 def test_no_vocals_is_cached_as_a_negative_result(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
 ) -> None:

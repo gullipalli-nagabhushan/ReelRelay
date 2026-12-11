@@ -72,7 +72,9 @@ class DownloadRepository(private val context: Context) {
         val progress = ProgressSink(onProgress)
         // Resolve lyrics before tagging, so MP3/FLAC/M4A receive the text in the
         // same rewrite as the rest of the tags. The lookup is explicit and
-        // failure only means "no lyrics".
+        // failure only means "no lyrics". The `.lrc` copy may be romanized for
+        // singing along; embedded tags keep the original script.
+        var sidecarLyrics = ""
         val effectiveMeta = if (meta != null && extras.saveLyrics) {
             progress.report(0f, 0L, "Looking up lyrics…")
             val result = runCatching {
@@ -84,6 +86,8 @@ class DownloadRepository(private val context: Context) {
                     meta.description,
                 )
             }.getOrDefault(Lyrics.Result(Lyrics.Source.ERROR))
+            val sidecarSource = result.synced.ifBlank { result.plain }
+            sidecarLyrics = romanizedSidecar(sidecarSource)
             meta.copy(
                 lyrics = result.plain,
                 syncedLyrics = result.synced,
@@ -135,13 +139,29 @@ class DownloadRepository(private val context: Context) {
                 workDir.deleteRecursively()
                 throw t
             }
-            val sidecars = writeSidecars(media, effectiveMeta, extras, progress)
+            val sidecars = writeSidecars(
+                media, effectiveMeta, extras, progress, sidecarLyrics
+            )
             progress.report(99f, 0L, "Finishing ${media.name}…")
             DownloadResult(media, sidecars)
         } catch (t: Throwable) {
             workDir.deleteRecursively()
             throw t
         }
+    }
+
+    /**
+     * Spell non-Latin lyrics phonetically in the `.lrc` copy when a Groq key is
+     * saved. This is transliteration, not translation, and any failure keeps
+     * the original text.
+     */
+    private fun romanizedSidecar(text: String): String {
+        if (text.isBlank()) return text
+        val key = runCatching { SettingsStore.groqKey(context) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return text
+        return runCatching { Lyrics.romanize(key, text) }.getOrDefault(text)
     }
 
     /**
@@ -155,12 +175,15 @@ class DownloadRepository(private val context: Context) {
         meta: AudioMeta?,
         extras: DownloadExtras,
         progress: ProgressSink,
+        sidecarLyrics: String = "",
     ): List<File> {
         val files = ArrayList<File>()
         val workDir = media.parentFile ?: return files
         val stem = media.nameWithoutExtension
         if (extras.saveLyrics && meta != null) {
-            val lrc = meta.syncedLyrics.ifBlank { meta.lyrics }
+            val lrc = sidecarLyrics.ifBlank {
+                meta.syncedLyrics.ifBlank { meta.lyrics }
+            }
             if (lrc.isNotBlank()) {
                 progress.report(99f, 0L, "Saving lyrics…")
                 val file = File(workDir, "$stem.lrc")

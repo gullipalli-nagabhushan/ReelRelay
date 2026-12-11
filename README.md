@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.12.3 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.12.4 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -53,7 +53,7 @@ user.
 | Audio formats | Original stream, MP3 320/192, FLAC, M4A (AAC 256), WAV |
 | Metadata | Title, artist, album, composer, genre, year and track, editable before download |
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
-| Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar beside audio downloads |
+| Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar beside audio downloads. A saved `.lrc` spells non-Latin lyrics phonetically in English letters without translating them |
 | Subtitles | Manual and auto-generated captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads |
 | Optional AI | Opt-in Groq Whisper transcription and GPT-OSS description interpretation for lyrics and missing tags; the key stays server-side |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
@@ -64,7 +64,7 @@ user.
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
 | One-click start | Windows launcher and desktop-shortcut creator, with automatic dependency setup |
-| Offline tests | 271 tests with synthetic yt-dlp payloads and a fake HTTP origin |
+| Offline tests | 284 tests with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
 
@@ -549,7 +549,8 @@ selected format can never change underneath the name.
 ### Optional AI lyrics and tags
 
 The audio tab has two opt-in checkboxes. Nothing is sent to Groq unless one is
-ticked, and the API key never reaches the browser.
+ticked or you explicitly save lyrics as a `.lrc` file, and the API key never
+reaches the browser.
 
 - **AI lyrics** is a fallback for songs with no description block and no LRCLIB
   match. ReelRelay first asks Groq `openai/gpt-oss-20b` whether the description
@@ -564,6 +565,16 @@ ticked, and the API key never reaches the browser.
   never to translate.
   The mono sample is written to the OS temp directory and deleted in a `finally`
   block as soon as the request finishes.
+- **Phonetic `.lrc`** is part of the explicit save-lyrics option. When the
+  resolved lyrics use a non-Latin script, ReelRelay asks Groq to spell each line
+  with English letters exactly as it sounds. This is transliteration, not
+  translation: the language and meaning stay the same, English and other
+  Latin-script words are untouched, and timings are preserved. If Groq is
+  unavailable, the original script is kept. The sidecar is sent as a download
+  named with `.lrc`, so browsers save it as `.lrc` rather than `.lrc.txt`. The
+  Android app follows the same rule for a saved `.lrc`, using the Groq key
+  stored in Settings only when that explicit save is requested; embedded tags
+  keep the original script on both platforms.
 - **Fill missing tags with AI** reads only the description. It can fill album,
   year, composer, genre, track, disc, copyright, publisher and ISRC, but only
   when the value is explicitly present (genre may be a clearly marked

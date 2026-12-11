@@ -38,10 +38,43 @@ def test_lrc_sidecar_returns_a_download(
 
     assert response.status_code == 200
     assert response.text == result.synced
-    assert response.headers["content-type"].startswith("text/plain")
+    # A generic binary type stops browsers and download managers from adding
+    # ".txt" to a filename that already ends in ".lrc".
+    assert response.headers["content-type"].startswith("application/octet-stream")
     assert 'filename="My Song.lrc"' in response.headers["content-disposition"]
     assert response.headers["x-reelrelay-sidecar"] == "lyrics"
     assert response.headers["cache-control"] == "no-store, no-transform"
+
+
+def test_lrc_sidecar_uses_phonetic_english_letters(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="காதல் என்பது ஒரு பூ",
+        synced="[00:01.00]காதல் என்பது ஒரு பூ",
+        language="ta",
+    )
+    monkeypatch.setattr(main, "resolve_lyrics", lambda *args, **kwargs: result)
+    monkeypatch.setattr(
+        main.ai_lyrics,
+        "romanize",
+        lambda current: lyrics.Result(
+            source=current.source,
+            plain="kaadhal enbadhu oru poo",
+            synced="[00:01.00]kaadhal enbadhu oru poo",
+            language=current.language,
+        ),
+    )
+
+    response = client.get(
+        "/api/lrc",
+        params={"url": URL, "filename": "Tamil Song.lrc"},
+    )
+
+    assert response.status_code == 200
+    assert response.text == "[00:01.00]kaadhal enbadhu oru poo"
+    assert response.headers["content-type"].startswith("application/octet-stream")
 
 
 def test_lrc_sidecar_explains_missing_lyrics(
@@ -109,7 +142,7 @@ def test_subtitle_sidecar_converts_to_srt(
 
     assert response.status_code == 200
     assert response.text.startswith("1\n00:00:01,000 --> 00:00:02,000\nHello")
-    assert response.headers["content-type"].startswith("text/plain")
+    assert response.headers["content-type"].startswith("application/x-subrip")
     assert 'filename="Clip.en.srt"' in response.headers["content-disposition"]
     assert response.headers["x-reelrelay-sidecar"] == "subtitle"
     assert response.headers["x-reelrelay-subtitle-language"] == "en"

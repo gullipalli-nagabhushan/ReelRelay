@@ -1195,6 +1195,18 @@
             return target.pathname + '?' + target.searchParams.toString();
         }
 
+        // The `download` attribute gets the exact name from the sidecar URL, so
+        // a browser cannot guess an extension and save a ".lrc" as ".lrc.txt".
+        function sidecarName(url, fallback) {
+            if (!url) return fallback || '';
+            try {
+                const target = new URL(url, window.location.origin);
+                return target.searchParams.get('filename') || fallback || '';
+            } catch (error) {
+                return fallback || '';
+            }
+        }
+
         function beginDownload() {
             if (!downloadUrl || !lastButton) {
                 hideOverlay();
@@ -1230,10 +1242,20 @@
             // untouched. Small delays keep the browser from cancelling one of
             // the parallel saves; Chrome may ask once to allow multiple files.
             if (lrcUrl) {
-                setTimeout(() => triggerDownload(lrcUrl, true), 700);
+                setTimeout(
+                    () => triggerDownload(lrcUrl, true, sidecarName(lrcUrl, lrcName)),
+                    700
+                );
             }
             if (subtitleUrl) {
-                setTimeout(() => triggerDownload(subtitleUrl, true), 1500);
+                setTimeout(
+                    () => triggerDownload(
+                        subtitleUrl,
+                        true,
+                        sidecarName(subtitleUrl, subtitleName)
+                    ),
+                    1500
+                );
             }
             if (lrcUrl) {
                 window.ReelRelay.toast(
@@ -1343,7 +1365,7 @@
             return params;
         }
 
-        function triggerDownload(url, asFile = false) {
+        function triggerDownload(url, asFile = false, fileName = '') {
             // A plain same-origin navigation is the most reliable way to start
             // a download: it stays inside the click's user gesture and lets the
             // server's Content-Disposition name the file. On success the page
@@ -1353,8 +1375,9 @@
             anchor.rel = 'noopener';
             // `download` forces a file for the small sidecar responses too, so a
             // late 404 (lyrics vanished between prepare and save) can never
-            // replace the page with a JSON error.
-            if (asFile) anchor.download = '';
+            // replace the page with a JSON error. Naming the file explicitly
+            // also stops browsers from appending ".txt" to a ".lrc" download.
+            if (asFile) anchor.download = fileName || '';
             anchor.style.display = 'none';
             document.body.appendChild(anchor);
             anchor.click();
@@ -1435,7 +1458,7 @@
                 lrcSaveEl.hidden = !hasLrc;
                 if (hasLrc) {
                     lrcSaveEl.href = lrcUrl;
-                    lrcSaveEl.download = '';
+                    lrcSaveEl.download = sidecarName(lrcUrl, lrcName);
                     lrcSaveEl.title = lrcName;
                 }
             }
@@ -1443,7 +1466,7 @@
                 subtitleSaveEl.hidden = !hasSubtitle;
                 if (hasSubtitle) {
                     subtitleSaveEl.href = subtitleUrl;
-                    subtitleSaveEl.download = '';
+                    subtitleSaveEl.download = sidecarName(subtitleUrl, subtitleName);
                     subtitleSaveEl.title = subtitleName;
                 }
             }
