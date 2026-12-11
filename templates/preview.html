@@ -1477,7 +1477,15 @@
                 lastButton.classList.remove('is-loading');
             }
             window.ReelRelay.toast('Download complete — check your browser downloads.', 'success', 5000);
-            autoHide = setTimeout(hideOverlay, 8000);
+            // When a companion file was requested, keep the panel open so its
+            // save button stays available if the browser blocked the delayed
+            // sidecar download. The user can dismiss it with the close button,
+            // Escape or the backdrop.
+            if (lrcUrl || subtitleUrl) {
+                autoHide = null;
+            } else {
+                autoHide = setTimeout(hideOverlay, 8000);
+            }
         }
 
         function finishError(message) {
