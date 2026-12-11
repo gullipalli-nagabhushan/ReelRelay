@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.12.1 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.12.2 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -720,9 +720,11 @@ Python runtime, yt-dlp and ffmpeg. Add more ABIs only if you need them:
 
 The app ships its own current yt-dlp at `android/app/src/main/res/raw/ytdlp`
 (overriding the older copy inside youtubedl-android), because YouTube rejects
-stale extractors with `HTTP 403` on high-resolution formats. When you refresh
-that file, also bump `BUNDLED_YTDLP_VERSION` in `ReelRelayApp.kt` so existing
-installs replace the extracted copy on the next launch.
+stale extractors with `HTTP 403` on high-resolution formats and older player-JS
+handling can hang on the bundled QuickJS runtime. When you refresh that file,
+also bump `BUNDLED_YTDLP_VERSION` in `ReelRelayApp.kt` so existing installs
+replace the extracted copy on the next launch. `BundledYtDlpTest` fails if the
+constant and the zipapp disagree.
 
 CI builds the default arm64 APK on every push and uploads it as the
 `reelrelay-android-debug` artifact. Release signing is intentionally not

@@ -202,6 +202,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Android extraction no longer stalls on YouTube links whose player challenge
+  needs the bundled JavaScript runtime. The app now ships yt-dlp 2026.12.06,
+  matching the web server; its reworked player-JS handling, updated default
+  clients and EJS 0.9.0 replace the 2026.10.26 zipapp that could spin in QuickJS
+  and leave the Video and Audio tabs empty. A unit test keeps
+  `BUNDLED_YTDLP_VERSION` in sync with the zipapp in `res/raw/ytdlp`, so a later
+  update cannot silently keep an older extracted copy.
 - Video quality labels now use the standard tier names even when a source is
   encoded at an unusual size. A 3600x2026 upload no longer lists "2026p / 1350p
   / 1012p / 676p"; the picker shows 2160p (4K), 1440p (2K), 1080p, 720p and so
@@ -254,7 +261,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   headers it requires.
 - Android downloads no longer fail with `HTTP Error 403: Forbidden` on
   high-resolution YouTube formats. The app now overrides youtubedl-android's
-  stale yt-dlp (2025.11.12) with the current release (2026.10.26), and replaces
+  stale yt-dlp (2025.11.12) with a current release (2026.12.06), and replaces
   the extracted copy whenever `BUNDLED_YTDLP_VERSION` changes.
 - Windows launcher no longer stops on a fresh install when Python writes to
   stderr while the launcher checks dependencies.

@@ -77,6 +77,57 @@ class FormatsTest {
     }
 
     @Test
+    fun `square youtube video exposes standard tiers without a portrait badge`() {
+        val json = """
+            {
+              "title": "Baththa Lacrimosa",
+              "duration": 147,
+              "webpage_url": "https://youtu.be/HrEL8OU0Euo",
+              "extractor": "youtube",
+              "formats": [
+                {"format_id": "602", "ext": "mp4", "vcodec": "vp09.00.10.08", "acodec": "none",
+                 "width": 144, "height": 144, "tbr": 200, "url": "https://m/602.mp4"},
+                {"format_id": "160", "ext": "mp4", "vcodec": "avc1.4D400B", "acodec": "none",
+                 "width": 144, "height": 144, "tbr": 150, "url": "https://m/160.mp4"},
+                {"format_id": "269", "ext": "mp4", "vcodec": "avc1.4D400B", "acodec": "none",
+                 "width": 144, "height": 144, "tbr": 180, "url": "https://m/269.mp4",
+                 "manifest_url": "https://m/269.m3u8"},
+                {"format_id": "604", "ext": "mp4", "vcodec": "vp09.00.20.08", "acodec": "none",
+                 "width": 240, "height": 240, "tbr": 400, "url": "https://m/604.mp4"},
+                {"format_id": "243", "ext": "webm", "vcodec": "vp9", "acodec": "none",
+                 "width": 360, "height": 360, "tbr": 700, "url": "https://m/243.webm"},
+                {"format_id": "270", "ext": "mp4", "vcodec": "avc1.640020", "acodec": "none",
+                 "width": 1080, "height": 1080, "tbr": 4000, "url": "https://m/270.mp4"},
+                {"format_id": "616", "ext": "mp4", "vcodec": "vp09.00.40.08", "acodec": "none",
+                 "width": 1080, "height": 1080, "tbr": 4500, "format_note": "Premium",
+                 "url": "https://m/616.mp4"},
+                {"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
+                 "abr": 129, "url": "https://m/140.m4a"},
+                {"format_id": "251", "ext": "webm", "vcodec": "none", "acodec": "opus",
+                 "abr": 140, "url": "https://m/251.webm"},
+                {"format_id": "sb0", "ext": "mhtml", "vcodec": "none", "acodec": "none",
+                 "width": 180, "height": 180, "url": "https://m/sb0.jpg",
+                 "format_note": "storyboard"}
+              ]
+            }
+        """.trimIndent()
+
+        val choices = summary(json).choices
+        val video = choices.filter { it.kind == "video" }
+        val audio = choices.filter { it.kind == "audio" }
+
+        assertEquals(listOf(1080, 360, 240, 144), video.map { it.height }.distinct())
+        assertTrue(video.first().label.startsWith("1080p"))
+        assertTrue(video.any { it.label.startsWith("144p") })
+        assertTrue(video.none { it.detail.contains("Portrait") })
+        assertTrue(video.all { it.label.endsWith("MP4") || it.label.endsWith("WEBM") })
+
+        assertTrue(audio.any { it.label.startsWith("Original audio") })
+        assertEquals(6, audio.size)
+        assertTrue(choices.none { it.label.contains("storyboard") || it.height == 180 })
+    }
+
+    @Test
     fun `1080p H264 is recommended and merges with audio`() {
         val choices = summary().choices
 

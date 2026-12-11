@@ -12,6 +12,15 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
+ * Version of the zipapp in `res/raw/ytdlp`.
+ *
+ * Keep this in sync with the bundled file; [refreshBundledYtDlp] only replaces
+ * the extracted copy when this value changes, so a stale constant would keep
+ * an old yt-dlp alive across app updates.
+ */
+internal const val BUNDLED_YTDLP_VERSION = "2026.12.06"
+
+/**
  * Boots the bundled Python/yt-dlp/ffmpeg toolchain once per process.
  *
  * Unpacking the native payload takes a few seconds, so it runs on a background
@@ -60,8 +69,5 @@ class ReelRelayApp : Application() {
         const val PREFS = "reelrelay-engine"
         const val KEY_YTDLP_VERSION = "ytdlp-version"
         const val YTDLP_PACKAGE_DIR = "youtubedl-android/packages/yt-dlp"
-
-        /** Keep in sync with `android/app/src/main/res/raw/ytdlp`. */
-        const val BUNDLED_YTDLP_VERSION = "2026.10.26"
     }
 }
