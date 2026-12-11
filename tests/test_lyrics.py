@@ -110,6 +110,54 @@ def test_stops_at_a_copyright_line() -> None:
     assert "More promo text" not in text
 
 
+def test_stops_before_an_english_translation_block() -> None:
+    description = (
+        "Lyrics:\n"
+        "[Verse 1]\n"
+        "காதல் என்பது ஒரு பூ\n"
+        "அது வாடினாலும் மணம் வீசும்\n"
+        "உன் நினைவுகள் என் உயிரில்\n"
+        "நீங்காத மழையாகப் பொழியும்\n"
+        "\n"
+        "English Translation:\n"
+        "Love is a flower\n"
+        "Even when it wilts, its scent lingers\n"
+        "Your memories in my life\n"
+        "Fall as a rain that never leaves\n"
+    )
+
+    text = lyrics.from_description({"description": description})
+
+    assert "காதல்" in text
+    assert "English Translation" not in text
+    assert "Love is a flower" not in text
+
+
+def test_stops_before_a_romanized_block() -> None:
+    description = (
+        "[Verse 1]\n"
+        "ஒரு பூ வாடினாலும்\n"
+        "மணம் வீசும் என்றும்\n"
+        "உன் நினைவுகள் என்றும்\n"
+        "என் உயிரில் வாழும்\n"
+        "[Romanized]\n"
+        "oru poo vaadinaalum\n"
+        "manam veesum endrum\n"
+    )
+
+    text = lyrics.from_description({"description": description})
+
+    assert "மணம்" in text
+    assert "Romanized" not in text
+    assert "oru poo" not in text
+
+
+def test_strip_translation_sections_keeps_original_only() -> None:
+    text = "Line one\nLine two\nEnglish Translation:\nLine one in English"
+
+    assert lyrics.strip_translation_sections(text) == "Line one\nLine two"
+
+
 def test_ignores_a_description_without_a_lyrics_heading() -> None:
     description = (
         "The official video for Never Gonna Give You Up.\n"

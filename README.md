@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.12.2 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.12.3 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -559,6 +559,9 @@ ticked, and the API key never reaches the browser.
   Whisper segments become LRC lines, and the text model may add punctuation and
   capitalization but may not add, remove, translate or paraphrase words. If a
   formatted segment changes the recognized words, the raw transcript is kept.
+  Lyrics always stay in the song's original language and script; a description's
+  English translation or romanized block is ignored, and the text model is told
+  never to translate.
   The mono sample is written to the OS temp directory and deleted in a `finally`
   block as soon as the request finishes.
 - **Fill missing tags with AI** reads only the description. It can fill album,

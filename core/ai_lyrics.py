@@ -431,7 +431,10 @@ def _interpret_description(description: str, *, title: str, artist: str) -> dict
         "Set has_lyrics to true only when the description contains the actual "
         "lyric text, not a credit line such as 'Lyrics: Stock Aitken Waterman'. "
         "When has_lyrics is true, copy the complete lyric block verbatim into "
-        "the lyrics field, preserving every word and line break. "
+        "the lyrics field, preserving every word and line break. Keep lyrics in "
+        "their original language and script; if the description puts a "
+        "translation or romanization next to the original, copy only the "
+        "original. "
         "Never invent, complete, translate, paraphrase or guess lyrics. "
         "warnings is an array of short strings; use [] when there are none."
     )
@@ -543,7 +546,9 @@ def enrich_tags(
 
 def _verbatim_lyrics(candidate: Any, description: str) -> str:
     """Accept an AI lyrics block only when its lines exist in the description."""
-    text = clean_lyrics(str(candidate or ""), _MAX_LYRICS)
+    text = clean_lyrics(
+        lyrics.strip_translation_sections(str(candidate or "")), _MAX_LYRICS
+    )
     if len(text) < 40:
         return ""
     source = _match_text(description)
@@ -752,8 +757,10 @@ def _format_segments(
         "string}, one for every input index, in the same order. "
         "Improve punctuation and capitalization only. Keep every recognized "
         "word and never add, complete, merge, split, reorder, translate, "
-        "paraphrase or guess lyrics. If a word is unclear, keep the original "
-        "word or mark it [unclear]. If the transcript is speech, noise, an "
+        "transliterate, paraphrase or guess lyrics. Keep each segment in the "
+        "original language and script Whisper used, including English words. "
+        "If a word is unclear, keep the original word or mark it [unclear]. "
+        "If the transcript is speech, noise, an "
         "instrumental, or has no sung words, set has_lyrics to false and use "
         "empty text for every segment. warnings is an array of short strings. "
         "Return only the JSON object."

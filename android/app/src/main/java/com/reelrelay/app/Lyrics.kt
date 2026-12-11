@@ -50,6 +50,20 @@ object Lyrics {
         RegexOption.IGNORE_CASE,
     )
     private val MARK = Regex("^\\s*(?:©|℗|#)")
+    // Descriptions often add an English translation or romanized block after
+    // the original lyrics. Those are not the words that are sung, so the
+    // sidecar keeps the original only.
+    private val TRANSLATION = Regex(
+        "^\\s*(?:\\[\\s*|\\s*\\()?" +
+            "(?:(?:english|hindi|tamil|telugu|malayalam|kannada|marathi|bengali|" +
+            "punjabi|spanish|french|german|portuguese|italian|latin|japanese|" +
+            "korean|chinese|arabic|russian|dutch|turkish|thai|vietnamese)\\s+)?" +
+            "(?:translation|transliteration|transliterated|romanization|" +
+            "romanized(?:\\s+lyrics)?|english\\s+(?:version|lyrics|meaning))" +
+            "(?:\\s*]\\s*|\\s*\\))?\\s*(?:[-–—:：].*)?$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TRANSLATION_CREDIT = Regex("^\\s*translated\\s+by\\b", RegexOption.IGNORE_CASE)
     private val STAMP = Regex("^\\s*\\[\\d{1,2}:\\d{2}(?:[.,]\\d{1,3})?]\\s*")
     private val URL_ONLY = Regex("^\\s*(?:https?://|www\\.)\\S+\\s*$", RegexOption.IGNORE_CASE)
     private val LRC_STAMP = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
@@ -123,6 +137,7 @@ object Lyrics {
     private fun shouldStop(line: String): Boolean {
         if (URL_ONLY.matches(line)) return true
         if (MARK.find(line) != null || CREDIT.find(line) != null) return true
+        if (TRANSLATION.matches(line) || TRANSLATION_CREDIT.find(line) != null) return true
         return PROMO.find(line) != null &&
             listOf(":", "：", "@", "http", "www.").any { line.lowercase().contains(it) }
     }

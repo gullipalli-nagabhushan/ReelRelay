@@ -202,6 +202,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Lyrics always stay in the song's original language and script. A description
+  that lists the original text followed by an "English translation" or
+  "Romanized"/"Transliteration" block no longer writes the translated section to
+  the `.lrc` sidecar or embedded tags on web or Android, and the Groq formatter
+  now explicitly refuses to translate or transliterate a transcript.
 - Android extraction no longer stalls on YouTube links whose player challenge
   needs the bundled JavaScript runtime. The app now ships yt-dlp 2026.12.06,
   matching the web server; its reworked player-JS handling, updated default

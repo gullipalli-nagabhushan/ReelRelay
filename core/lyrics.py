@@ -135,6 +135,21 @@ _PROMO = re.compile(
     re.IGNORECASE,
 )
 _MARK = re.compile(r"^\s*(?:©|℗|#)")
+# Descriptions sometimes list the original lyrics and then an English
+# translation or a romanized version. Those are not the words that are sung,
+# so the parser stops before them instead of writing a translation into the
+# sidecar.
+_TRANSLATION = re.compile(
+    r"^\s*(?:\[\s*|\s*\()?"
+    r"(?:(?:english|hindi|tamil|telugu|malayalam|kannada|marathi|bengali|"
+    r"punjabi|spanish|french|german|portuguese|italian|latin|japanese|"
+    r"korean|chinese|arabic|russian|dutch|turkish|thai|vietnamese)\s+)?"
+    r"(?:translation|transliteration|transliterated|romanization|"
+    r"romanized(?:\s+lyrics)?|english\s+(?:version|lyrics|meaning))"
+    r"(?:\s*]\s*|\s*\))?\s*(?:[-–—:：].*)?$",
+    re.IGNORECASE,
+)
+_TRANSLATION_CREDIT = re.compile(r"^\s*translated\s+by\b", re.IGNORECASE)
 _STAMP = re.compile(r"^\s*\[\d{1,2}:\d{2}(?:[.,]\d{1,3})?\]\s*")
 _LRC_META = re.compile(
     r"^\s*\[(?:ar|ti|al|by|offset|re|ve|length|au):[^\]]*\]\s*$", re.IGNORECASE
@@ -186,12 +201,34 @@ def _clean_lrc(synced: str) -> str:
 
 def _should_stop(line: str) -> bool:
     """True for a credit, link or call-to-action that ends a lyrics block."""
-    if _CREDIT.match(line) or _MARK.match(line) or _URL_ONLY.match(line):
+    if (
+        _CREDIT.match(line)
+        or _MARK.match(line)
+        or _URL_ONLY.match(line)
+        or _TRANSLATION.match(line)
+        or _TRANSLATION_CREDIT.match(line)
+    ):
         return True
     if _PROMO.match(line):
         lowered = line.casefold()
         return any(marker in lowered for marker in (":", "：", "@", "http", "www."))
     return False
+
+
+def strip_translation_sections(text: str) -> str:
+    """Keep the sung lyrics and drop a trailing translation or romanization.
+
+    Used for AI-extracted description lyrics too: the text model may copy the
+    whole "Lyrics" block, including a later "English translation" or
+    "Romanized" section. A sidecar must contain the words as sung, never a
+    translated version.
+    """
+    kept: list[str] = []
+    for line in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if _TRANSLATION.match(line.strip()) or _TRANSLATION_CREDIT.match(line.strip()):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()
 
 
 def from_description(info: dict[str, Any]) -> str:

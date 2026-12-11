@@ -163,6 +163,54 @@ def test_formatter_cannot_drop_words(
     assert "my" in result.plain
 
 
+def test_description_lyrics_drop_an_english_translation() -> None:
+    original = (
+        "காதல் என்பது ஒரு பூ\n"
+        "அது வாடினாலும் மணம் வீசும்\n"
+        "உன் நினைவுகள் என் உயிரில்\n"
+        "நீங்காத மழையாகப் பொழியும்"
+    )
+    translation = (
+        "Love is a flower\n"
+        "Even when it wilts, its scent lingers\n"
+        "Your memories in my life\n"
+        "Fall as a rain that never leaves"
+    )
+    description = f"Lyrics:\n{original}\n\nEnglish Translation:\n{translation}"
+    candidate = f"{original}\nEnglish Translation:\n{translation}"
+
+    text = ai_lyrics._verbatim_lyrics(candidate, description)
+
+    assert "காதல்" in text
+    assert "Love is a flower" not in text
+    assert "English Translation" not in text
+
+
+def test_formatter_cannot_translate_a_line(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
+) -> None:
+    sample_info["description"] = ""
+    segment = "nous ne sommes pas des étrangers à l'amour"
+    segments = [{"start": 0.0, "text": segment}]
+    monkeypatch.setattr(
+        ai_lyrics, "_transcribe", lambda info, duration: (segment, "fr", segments)
+    )
+    monkeypatch.setattr(
+        ai_lyrics,
+        "_chat",
+        lambda messages: (
+            '{"segments": [{"index": 0, "text": '
+            '"we are not strangers to love"}], "has_lyrics": true, '
+            '"language": "en", "warnings": []}'
+        ),
+    )
+
+    result, _cached = ai_lyrics.resolve(sample_info, {}, 213)
+
+    assert result.plain == segment
+    assert "strangers to love" not in result.plain
+
+
 def test_no_vocals_is_cached_as_a_negative_result(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
 ) -> None:

@@ -30,6 +30,51 @@ class LyricsTest {
     }
 
     @Test
+    fun `an english translation block is not part of the lyrics`() {
+        val description = """
+            Lyrics:
+            [Verse]
+            காதல் என்பது ஒரு பூ
+            அது வாடினாலும் மணம் வீசும்
+            உன் நினைவுகள் என் உயிரில்
+            நீங்காத மழையாகப் பொழியும்
+
+            English Translation:
+            Love is a flower
+            Even when it wilts, its scent lingers
+            Your memories in my life
+            Fall as a rain that never leaves
+        """.trimIndent()
+
+        val lyrics = Lyrics.fromDescription(description)
+
+        assertTrue(lyrics.contains("காதல்"))
+        assertTrue(!lyrics.contains("Love is a flower"))
+        assertTrue(!lyrics.contains("English Translation"))
+    }
+
+    @Test
+    fun `a romanized block is not part of the lyrics`() {
+        val description = """
+            [Verse]
+            ஒரு பூ வாடினாலும்
+            மணம் வீசும் என்றும்
+            உன் நினைவுகள் என்றும்
+            என் உயிரில் வாழும்
+
+            [Romanized]
+            oru poo vaadinaalum
+            manam veesum endrum
+        """.trimIndent()
+
+        val lyrics = Lyrics.fromDescription(description)
+
+        assertTrue(lyrics.contains("மணம்"))
+        assertTrue(!lyrics.contains("Romanized"))
+        assertTrue(!lyrics.contains("oru poo"))
+    }
+
+    @Test
     fun `section marker alone starts the block`() {
         val description = """
             Official audio for the new single.
