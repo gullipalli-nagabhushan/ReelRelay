@@ -81,11 +81,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Optional AI lyrics and tag enrichment in the web app, powered by Groq and
   disabled unless a checkbox is ticked. `whisper-large-v3` transcribes up to
   10 minutes of audio and returns timed LRC lines; `openai/gpt-oss-20b` checks
-  the description for verbatim lyrics, formats the transcript without inventing
-  words, and fills missing tags only from facts stated in the description.
-  Results (including "no lyrics") are cached for the server session, retries are
-  bounded, and the API key stays server-side. Add `GROQ_API_KEY` to `.env` to
-  enable the controls; without it the audio download behaves exactly as before.
+  the description first for verbatim lyrics, formats the transcript without
+  inventing words, and fills song tags only from facts stated in the
+  description. Results (including "no lyrics") are cached for the server
+  session, retries are bounded, and the API key stays server-side. Add
+  `GROQ_API_KEY` to `.env` to enable the controls; without it the audio download
+  behaves exactly as before.
 - Synchronized lyrics across players. MP3 now keeps a plain `USLT` and adds a
   timed `SYLT` frame plus `TXXX:LYRICS`; FLAC writes timed `LYRICS` alongside
   plain `UNSYNCEDLYRICS`, and M4A stores LRC in `©lyr`. Plain lyrics remain the
@@ -188,7 +189,22 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   lines are preserved, Latin-script words are left alone, and the original text
   is kept if Groq is unavailable. Embedded tags and the on-screen preview keep
   the original script; only the explicit `.lrc` save is romanized. Android does
-  the same with the Groq key stored in Settings.
+  the same with the Groq key stored in Settings. Long songs are romanized in
+  batches with low reasoning effort, so the per-minute Groq limit no longer
+  drops the last lines of a sidecar.
+- Save Lyrics reads the description before anything else. The deterministic
+  parser and, when needed, Groq return the song's own lyrics first, and Whisper
+  is only used to add timings (or when the description has no lyrics at all).
+  Saving lyrics with AI enabled therefore no longer replaces a complete
+  description block with a lower-quality transcript. Web and Android both keep
+  the published lines and place them on Whisper's timeline; if transcription
+  fails, the untimed description text is still saved.
+- AI tag fill now treats the description as authoritative for the whole song.
+  The title becomes the song's own name instead of the video title, and album
+  (movie), composer, artists, publisher, copyright and year are applied together
+  with genre. The Android extras card gained the same **Fill song tags with AI**
+  switch, and the web and Android download paths use it for the file name and
+  embedded tags.
 
 ### Changed
 

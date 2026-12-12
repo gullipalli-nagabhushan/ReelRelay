@@ -150,6 +150,9 @@ class MainActivity : AppCompatActivity() {
         binding.saveLyricsSwitch.setOnCheckedChangeListener { _, checked ->
             if (!suppressExtras) viewModel.setSaveLyrics(checked)
         }
+        binding.fillTagsSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!suppressExtras) viewModel.setFillTagsAi(checked)
+        }
         binding.saveSubtitlesSwitch.setOnCheckedChangeListener { _, checked ->
             if (!suppressExtras) viewModel.setSaveSubtitles(checked)
         }
@@ -453,6 +456,7 @@ class MainActivity : AppCompatActivity() {
         // only the matching option is shown on each tab.
         binding.extrasSection.isVisible = info != null && (showLyrics || showSubtitles)
         binding.saveLyricsSwitch.isVisible = showLyrics
+        binding.fillTagsSwitch.isVisible = showLyrics
         binding.saveSubtitlesSwitch.isVisible = showSubtitles
         binding.subtitleOptions.isVisible = showSubtitles && state.saveSubtitles
     }
@@ -494,6 +498,7 @@ class MainActivity : AppCompatActivity() {
 
         suppressExtras = true
         binding.saveLyricsSwitch.isChecked = state.saveLyrics
+        binding.fillTagsSwitch.isChecked = state.fillTagsAi
         binding.saveSubtitlesSwitch.isChecked = state.saveSubtitles
         binding.saveSubtitlesSwitch.isEnabled = captions.isNotEmpty()
         binding.subtitleOptions.isVisible =

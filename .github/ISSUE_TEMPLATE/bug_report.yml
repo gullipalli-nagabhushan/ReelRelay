@@ -60,7 +60,7 @@ body:
     attributes:
       label: Python version
       description: Output of `python --version`.
-      placeholder: "3.12.4"
+      placeholder: "3.12.5"
     validations:
       required: true
 

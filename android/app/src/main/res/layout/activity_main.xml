@@ -460,6 +460,16 @@
                             android:textSize="12sp" />
 
                         <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/fillTagsSwitch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:minHeight="40dp"
+                            android:text="@string/ai_tags_toggle"
+                            android:textColor="@color/rr_text_soft"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/saveSubtitlesSwitch"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

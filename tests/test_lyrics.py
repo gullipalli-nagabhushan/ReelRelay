@@ -384,3 +384,49 @@ def test_describe_uses_a_custom_detail() -> None:
 
     assert status["available"] is False
     assert status["label"] == "WAV has no lyrics field."
+
+
+def test_decorated_heading_skips_language_label_and_stops_at_translation() -> None:
+    description = (
+        "⏩⏩ Lyrics ⏪⏪\n"
+        "\n"
+        "Kaadhal Kaditham Lyrics in Tamil :\n"
+        "காதல் கடிதம் தீட்டவே\n"
+        "மேகம் எல்லாம் காகிதம் வானின்\n"
+        "நீலம் கொண்டு வா பேனா மையோ\n"
+        "தீர்ந்திடும் சந்திரனும் சூரியனும்\n"
+        "\n"
+        "Kaadhal Kaditham Lyrics in English :\n"
+        "Kaadhal kaditham theettavae megam ellaam kaagitham\n"
+        "Vaanin neelam konduvaa penaa maiyo theernthidum\n"
+        "Chandhiranum sooriyanum anjal kaarargal\n"
+    )
+
+    text = lyrics.from_description({"description": description})
+
+    assert "காதல் கடிதம் தீட்டவே" in text
+    assert "Lyrics in Tamil" not in text
+    assert "Lyrics in English" not in text
+    assert "Vaanin neelam" not in text
+
+
+def test_prefers_the_original_script_over_an_english_block() -> None:
+    description = (
+        "English Lyrics:\n"
+        "Love is a flower\n"
+        "Even when it wilts its scent remains\n"
+        "Your memories are in my life\n"
+        "They fall like a rain that never leaves\n"
+        "\n"
+        "Tamil Lyrics:\n"
+        "காதல் என்பது ஒரு பூ\n"
+        "அது வாடினாலும் மணம் வீசும்\n"
+        "உன் நினைவுகள் என் உயிரில்\n"
+        "நீங்காத மழையாகப் பொழியும்\n"
+    )
+
+    text = lyrics.from_description({"description": description})
+
+    assert "காதல் என்பது ஒரு பூ" in text
+    assert "Love is a flower" not in text
+    assert "Tamil Lyrics" not in text

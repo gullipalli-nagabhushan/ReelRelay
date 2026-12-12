@@ -774,9 +774,12 @@ def plan_audio(
     ai_tag_warnings: list[str] = []
     if use_ai_tags:
         suggestions, ai_tag_info, ai_tag_warnings = ai_lyrics.enrich_tags(info, tags)
+        # The description is authoritative for a song: the title is the song
+        # name (never the video title), the album is the movie/album, and the
+        # credits name the composer, singers, label and year. Applying every
+        # returned value is why this option exists.
         for field, value in suggestions.items():
-            if not tags.get(field):
-                tags[field] = value
+            tags[field] = value
         if suggestions:
             base = _base_name(info, tags)
 
@@ -795,7 +798,7 @@ def plan_audio(
     cover_supported = bool(definition["cover"])
     notes: list[str] = []
     if ai_tag_info:
-        notes.append("Missing tags were filled from the description with AI.")
+        notes.append("Song tags were filled from the description with AI.")
     notes.extend(ai_tag_warnings)
 
     # Lyrics are looked up once and reused for embedding and for the optional

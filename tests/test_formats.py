@@ -525,15 +525,25 @@ def test_plan_audio_can_use_a_cached_ai_transcript(
     assert "Synchronized lyrics are embedded." in plan.notes
 
 
-def test_plan_audio_ai_tags_only_fill_empty_fields(
+def test_plan_audio_ai_tags_apply_song_facts(
     sample_info: dict, ffmpeg_enabled: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         ai_lyrics,
         "enrich_tags",
         lambda info, existing: (
-            {"publisher": "RCA Records"},
-            {"publisher": {"value": "RCA Records", "inferred": False}},
+            {
+                "title": "Kaadhal Kaditham",
+                "artist": "Unni Menon",
+                "album": "Jodi",
+                "publisher": "RCA Records",
+            },
+            {
+                "title": {"value": "Kaadhal Kaditham", "inferred": False},
+                "artist": {"value": "Unni Menon", "inferred": False},
+                "album": {"value": "Jodi", "inferred": False},
+                "publisher": {"value": "RCA Records", "inferred": False},
+            },
             [],
         ),
     )
@@ -546,11 +556,15 @@ def test_plan_audio_ai_tags_only_fill_empty_fields(
         use_ai_tags=True,
     )
 
-    assert plan.tags["album"] == "User album"
+    # The description is authoritative for song facts, so a stale video title
+    # and a user album are replaced by the song name and movie/album.
+    assert plan.tags["title"] == "Kaadhal Kaditham"
+    assert plan.tags["artist"] == "Unni Menon"
+    assert plan.tags["album"] == "Jodi"
     assert plan.tags["publisher"] == "RCA Records"
     assert plan.tags["genre"] == "Music"
     assert plan.ai_tags["publisher"]["inferred"] is False
-    assert "Missing tags were filled from the description with AI." in plan.notes
+    assert "Song tags were filled from the description with AI." in plan.notes
 
 
 def test_plan_audio_original_skips_ai_tag_lookup(

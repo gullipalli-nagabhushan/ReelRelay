@@ -77,6 +77,33 @@ def test_lrc_sidecar_uses_phonetic_english_letters(
     assert response.headers["content-type"].startswith("application/octet-stream")
 
 
+def test_lrc_sidecar_adds_timings_when_ai_is_requested(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_DESCRIPTION,
+        plain="First line\nSecond line",
+    )
+    monkeypatch.setattr(main, "resolve_lyrics", lambda *args, **kwargs: result)
+    monkeypatch.setattr(
+        main.ai_lyrics,
+        "synchronize",
+        lambda current, info, duration: lyrics.Result(
+            source=current.source,
+            plain=current.plain,
+            synced="[00:01.00]First line\n[00:05.00]Second line",
+        ),
+    )
+
+    response = client.get(
+        "/api/lrc",
+        params={"url": URL, "ai": "1", "filename": "Timed.lrc"},
+    )
+
+    assert response.status_code == 200
+    assert response.text == "[00:01.00]First line\n[00:05.00]Second line"
+
+
 def test_lrc_sidecar_explains_missing_lyrics(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

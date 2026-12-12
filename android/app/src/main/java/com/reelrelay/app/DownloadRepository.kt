@@ -75,6 +75,7 @@ class DownloadRepository(private val context: Context) {
         // failure only means "no lyrics". The `.lrc` copy may be romanized for
         // singing along; embedded tags keep the original script.
         var sidecarLyrics = ""
+        var lyricsResult: Lyrics.Result? = null
         val effectiveMeta = if (meta != null && extras.saveLyrics) {
             progress.report(0f, 0L, "Looking up lyrics…")
             val result = runCatching {
@@ -86,6 +87,7 @@ class DownloadRepository(private val context: Context) {
                     meta.description,
                 )
             }.getOrDefault(Lyrics.Result(Lyrics.Source.ERROR))
+            lyricsResult = result
             val sidecarSource = result.synced.ifBlank { result.plain }
             sidecarLyrics = romanizedSidecar(sidecarSource)
             meta.copy(
@@ -139,6 +141,24 @@ class DownloadRepository(private val context: Context) {
                 workDir.deleteRecursively()
                 throw t
             }
+            // Save Lyrics is the only flow that calls Whisper. The description
+            // (or LRCLIB) still supplies the text; a timed transcript replaces
+            // the sidecar only when it succeeded, so the fallback never loses
+            // lyrics.
+            val timed = if (meta != null && extras.saveLyrics &&
+                lyricsResult?.synced.isNullOrBlank()
+            ) {
+                timedSidecar(
+                    media,
+                    workDir,
+                    progress,
+                    plain = lyricsResult?.plain.orEmpty(),
+                    durationSeconds = meta.durationSeconds,
+                )
+            } else {
+                ""
+            }
+            if (timed.isNotBlank()) sidecarLyrics = romanizedSidecar(timed)
             val sidecars = writeSidecars(
                 media, effectiveMeta, extras, progress, sidecarLyrics
             )
@@ -160,8 +180,58 @@ class DownloadRepository(private val context: Context) {
         val key = runCatching { SettingsStore.groqKey(context) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: return text
-        return runCatching { Lyrics.romanize(key, text) }.getOrDefault(text)
+            ?: run {
+                Log.i(TAG, "No Groq key is readable; keeping the .lrc as written")
+                return text
+            }
+        val romanized = runCatching { Lyrics.romanize(key, text) }.getOrDefault(text)
+        if (romanized == text) {
+            Log.i(TAG, "Groq romanization kept the original .lrc text")
+        } else {
+            Log.i(TAG, "Groq romanized the .lrc text into Latin letters")
+        }
+        return romanized
+    }
+
+    /**
+     * Add Whisper timings for a sidecar that has none.
+     *
+     * The sample is extracted from the just-downloaded file with the bundled
+     * ffmpeg, then uploaded to Groq. Any failure returns ``""`` and the caller
+     * keeps the description's text. This runs only for Save Lyrics.
+     */
+    private suspend fun timedSidecar(
+        media: File,
+        workDir: File,
+        progress: ProgressSink,
+        plain: String,
+        durationSeconds: Int,
+    ): String {
+        val key = runCatching { SettingsStore.groqKey(context) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return ""
+        val sample = File(workDir, "lyrics-sample.mp3")
+        return runCatching {
+            progress.report(98f, 0L, "Adding lyric timings…")
+            try {
+                FfmpegRunner.extractAudioSample(context, media, sample)
+                val timed = Lyrics.transcribeToLrc(
+                    key,
+                    sample,
+                    preferredText = plain,
+                    durationSeconds = durationSeconds,
+                )
+                if (timed.isBlank()) {
+                    Log.i(TAG, "Groq transcription produced no timed lyrics")
+                } else {
+                    Log.i(TAG, "Groq added timings to the .lrc lyrics")
+                }
+                timed
+            } finally {
+                sample.delete()
+            }
+        }.getOrDefault("")
     }
 
     /**
@@ -567,23 +637,7 @@ object MediaPublisher {
         }
     }
 
-    private fun mimeType(file: File): String = when (file.extension.lowercase()) {
-        "mp4", "m4v" -> "video/mp4"
-        "webm" -> "video/webm"
-        "mkv" -> "video/x-matroska"
-        "mov" -> "video/quicktime"
-        "m4a" -> "audio/mp4"
-        "mp3" -> "audio/mpeg"
-        "flac" -> "audio/flac"
-        "wav" -> "audio/wav"
-        "opus", "ogg" -> "audio/ogg"
-        "jpg", "jpeg" -> "image/jpeg"
-        "png" -> "image/png"
-        "webp" -> "image/webp"
-        "gif" -> "image/gif"
-        "lrc", "srt", "vtt" -> "text/plain"
-        else -> "application/octet-stream"
-    }
+    private fun mimeType(file: File): String = mediaMimeType(file.name)
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun publishModern(context: Context, file: File, mime: String): Uri? {

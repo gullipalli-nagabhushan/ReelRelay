@@ -948,7 +948,13 @@
                     const index = paramNames.indexOf(key);
                     if (index === -1) return;
                     const field = document.getElementById(fieldIds[index]);
-                    if (field && !field.value.trim()) {
+                    if (!field || !value) return;
+                    // The description is authoritative for a song: the title
+                    // is the song name (not the video title), the album is the
+                    // movie/album, and the credits list composer, singers,
+                    // label and year. Applying every returned value is why
+                    // this button exists, so a stale video title is replaced.
+                    if (field.value.trim() !== value) {
                         field.value = value;
                         filled += 1;
                     }
@@ -957,8 +963,8 @@
                 const warnings = (data.warnings || []).join(' ');
                 setAiStatus(
                     filled
-                        ? `AI filled ${filled} missing tag${filled === 1 ? '' : 's'}. ${warnings}`
-                        : `No missing tags were found in the description. ${warnings}`,
+                        ? `AI filled ${filled} tag${filled === 1 ? '' : 's'} from the description. ${warnings}`
+                        : `No new tags were found in the description. ${warnings}`,
                     filled ? 'ok' : ''
                 );
             } catch (error) {

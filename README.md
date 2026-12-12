@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.12.4 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.12.5 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -55,7 +55,7 @@ user.
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
 | Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar beside audio downloads. A saved `.lrc` spells non-Latin lyrics phonetically in English letters without translating them |
 | Subtitles | Manual and auto-generated captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads |
-| Optional AI | Opt-in Groq Whisper transcription and GPT-OSS description interpretation for lyrics and missing tags; the key stays server-side |
+| Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
 | Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and MediaStore downloads |
 | Zero storage | Relay or ffmpeg pipe; no media cache or downloads folder. Sidecars exist only in the browser's own downloads. Opt-in AI lyrics briefly use a temp sample that is deleted immediately. |
@@ -335,7 +335,7 @@ because the app is expected to run on loopback.
 | `GET` | `/preview/stream?url=…` | Small inline-playable rendition for the `<video>` player. |
 | `GET` | `/api/info?url=…` | JSON metadata and all video, audio and image options. |
 | `GET` | `/api/prepare` | Validate a download choice; returns a plan, token and URL. |
-| `GET` | `/api/lyrics?url=…&ai=1` | Resolve lyrics once (description, LRCLIB, then optional Groq) and cache the result. |
+| `GET` | `/api/lyrics?url=…&ai=1` | Resolve lyrics once (description, then Groq, then Whisper/free fallback) and cache the result. |
 | `GET` | `/api/lrc?url=…` | Download the resolved lyrics as a `.lrc` attachment. |
 | `GET` | `/api/subtitles?url=…&lang=en&format=srt` | Download one caption track as a `.srt` or `.vtt` attachment. |
 | `GET` | `/api/tags?url=…` | Suggest missing tags from facts stated in the description. |
@@ -400,8 +400,8 @@ Example response:
 | `embed_tags` | `true` \| `false` | Audio tags, default `true`. |
 | `embed_cover` | `true` \| `false` | Cover art, default `true`. |
 | `cover_shape` | `auto` \| `landscape` \| `portrait` \| `square` | How embedded artwork or a downloaded image is cropped. Default `auto` follows the source aspect ratio for covers and keeps photos untouched; landscape is 16:9, portrait is 9:16 and square is 1:1. |
-| `ai_lyrics` | `true` \| `false` | Use the cached Groq lyrics result when free sources found nothing. |
-| `ai_tags` | `true` \| `false` | Fill empty tag fields from the description with AI. |
+| `ai_lyrics` | `true` \| `false` | Read the description first, then transcribe with Groq when it has no lyrics; the result is cached. |
+| `ai_tags` | `true` \| `false` | Fill song title, album, composer, artists, publisher, copyright, year and genre from the description with AI. |
 | `lyrics_sidecar` | `true` \| `false` | Also save the resolved lyrics as a `.lrc` file next to an audio download (including WAV or original audio). |
 | `subtitle` | `srt` \| `vtt` | Save one caption track as a separate subtitle file next to a video download. |
 | `subtitle_lang` | caption code | Language for `subtitle`; defaults to English when present, otherwise the first track. |
@@ -552,19 +552,24 @@ The audio tab has two opt-in checkboxes. Nothing is sent to Groq unless one is
 ticked or you explicitly save lyrics as a `.lrc` file, and the API key never
 reaches the browser.
 
-- **AI lyrics** is a fallback for songs with no description block and no LRCLIB
-  match. ReelRelay first asks Groq `openai/gpt-oss-20b` whether the description
-  contains verbatim lyrics; a candidate is accepted only when its lines actually
-  appear in the description. Otherwise it extracts up to 10 minutes of mono
-  audio locally with ffmpeg and transcribes it with `whisper-large-v3`. Timed
-  Whisper segments become LRC lines, and the text model may add punctuation and
-  capitalization but may not add, remove, translate or paraphrase words. If a
-  formatted segment changes the recognized words, the raw transcript is kept.
-  Lyrics always stay in the song's original language and script; a description's
-  English translation or romanized block is ignored, and the text model is told
-  never to translate.
+- **AI lyrics** checks the description first. The deterministic parser, then
+  Groq `openai/gpt-oss-20b`, return the song's own lyrics before any free
+  lyrics database; a Groq candidate is accepted only when its lines actually
+  appear in the description. When no description lyrics exist, ReelRelay
+  extracts up to 10 minutes of mono audio locally with ffmpeg and transcribes it
+  with `whisper-large-v3`. Timed Whisper segments become LRC lines, and the text
+  model may add punctuation and capitalization but may not add, remove,
+  translate or paraphrase words. If a formatted segment changes the recognized
+  words, the raw transcript is kept. Lyrics always stay in the song's original
+  language and script; a description's English translation or romanized block
+  is ignored, and the text model is told never to translate.
   The mono sample is written to the OS temp directory and deleted in a `finally`
   block as soon as the request finishes.
+- **Save Lyrics** uses the same description-first lookup, then asks Whisper for
+  timings even when the description already supplied the words. The published
+  description lines are kept and placed on Whisper's timeline, so a poor
+  transcript cannot replace the real lyrics. If transcription fails, the
+  untimed description text is still saved.
 - **Phonetic `.lrc`** is part of the explicit save-lyrics option. When the
   resolved lyrics use a non-Latin script, ReelRelay asks Groq to spell each line
   with English letters exactly as it sounds. This is transliteration, not
@@ -575,10 +580,12 @@ reaches the browser.
   Android app follows the same rule for a saved `.lrc`, using the Groq key
   stored in Settings only when that explicit save is requested; embedded tags
   keep the original script on both platforms.
-- **Fill missing tags with AI** reads only the description. It can fill album,
-  year, composer, genre, track, disc, copyright, publisher and ISRC, but only
-  when the value is explicitly present (genre may be a clearly marked
-  inference). Existing fields are never overwritten.
+- **Fill song tags with AI** reads only the description. It applies the song's
+  own title (never the video title), album/movie, composer, artists, publisher,
+  copyright, year and genre, but only when the value is explicitly present
+  (genre may be a clearly marked inference). Song facts from the description
+  are authoritative, so the web button and the Android switch replace a stale
+  video title and use the song name for the saved file.
 
 The result is cached in memory for the server session, including "no lyrics",
 so reopening the confirmation dialog or clicking Download does not call Groq
@@ -682,7 +689,8 @@ extraction, merging and audio conversion all run on the phone.
   download dialog. Lyrics are resolved once and used for both the embedded tags
   and the `.lrc` file. Caption tracks are fetched with the page's headers and
   converted from WebVTT/JSON3 when SubRip is selected. Nothing is burned into
-  the video, and the Groq key is never used for transcription on the phone.
+  the video, and the Groq key is used on the phone only for an explicit lyrics
+  save (phonetic text and Whisper timings) or AI tag fill.
 - Audio profiles are tagged like the desktop app: title, channel as
   artist/album artist and the source page as comment. MP3, M4A and FLAC also get
   the video thumbnail as embedded cover art (WAV keeps the tags but has no cover

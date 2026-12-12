@@ -32,6 +32,7 @@
     <string name="extras_title">Companion files</string>
     <string name="extras_note">Lyrics are saved beside audio downloads; subtitles are saved beside video downloads. Neither is mixed into the media.</string>
     <string name="lyrics_toggle">Look up lyrics and save a .lrc file</string>
+    <string name="ai_tags_toggle">Fill song tags with AI (Groq)</string>
     <string name="subtitles_toggle">Save subtitles separately</string>
     <string name="subtitle_format_srt">SRT</string>
     <string name="subtitle_format_vtt">VTT</string>

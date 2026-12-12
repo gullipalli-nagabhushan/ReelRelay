@@ -3,9 +3,12 @@ package com.reelrelay.app
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -26,16 +29,38 @@ object Lyrics {
     private const val MAX_LYRICS = 15_000
     private const val SEARCH_URL = "https://lrclib.net/api/search"
     private const val GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+    private const val GROQ_AUDIO_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
     private const val GROQ_TEXT_MODEL = "openai/gpt-oss-20b"
+    private const val GROQ_WHISPER_MODEL = "whisper-large-v3"
+    // gpt-oss is a reasoning model: reasoning tokens count against the
+    // completion budget, and the default budget can run out before the JSON
+    // answer is written. A generous budget plus small batches keeps every
+    // line in the response.
+    private const val GROQ_MAX_COMPLETION_TOKENS = 8192
+    private const val GROQ_MAX_LINES_PER_REQUEST = 40
     private const val ROMANIZE_SYSTEM =
         "You romanize song lyrics into Latin letters (the English alphabet) " +
             "exactly as they sound when sung. This is transliteration, not " +
-            "translation: do not translate the meaning, do not explain, and do " +
-            "not add, drop or reorder words. Keep English or already Latin-script " +
-            "words unchanged, and keep [unclear] markers. Return one JSON object " +
-            "with a \"lines\" array that has exactly one string for every input " +
-            "line, in the same order. Keep blank lines blank. Never merge or " +
-            "split lines. If a word cannot be romanized, keep it as written."
+            "translation: never replace a word with its English meaning, never " +
+            "explain, and never add, drop or reorder words. For example, Tamil " +
+            "\"காதல் என்பது ஒரு பூ\" becomes \"kaadhal enbadhu oru poo\", never " +
+            "\"love is a flower\". Keep English or already Latin-script words " +
+            "unchanged, and keep [unclear] markers. Return one JSON object with " +
+            "a \"lines\" array that has exactly one string for every input line, " +
+            "in the same order. Keep blank lines blank. Never merge or split " +
+            "lines. If a word cannot be romanized, keep it as written."
+    private val ENGLISH_STOPWORDS = setOf(
+        "the", "a", "an", "and", "or", "but", "is", "are", "was", "were",
+        "be", "been", "being", "to", "of", "in", "on", "at", "for", "with",
+        "from", "by", "as", "into", "about", "you", "your", "yours", "i",
+        "me", "my", "mine", "we", "our", "ours", "he", "him", "his", "she",
+        "her", "hers", "they", "them", "their", "theirs", "it", "its",
+        "this", "that", "these", "those", "not", "no", "do", "does", "did",
+        "have", "has", "had", "will", "would", "can", "could", "should",
+        "never", "all", "so", "just", "like", "when", "what", "who", "how",
+        "why", "if", "then", "than", "love", "heart", "life", "come", "go",
+        "don't", "can't", "won't", "isn't", "aren't",
+    )
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     enum class Source { DESCRIPTION, LRCLIB, NONE, ERROR }
@@ -82,6 +107,14 @@ object Lyrics {
         RegexOption.IGNORE_CASE,
     )
     private val TRANSLATION_CREDIT = Regex("^\\s*translated\\s+by\\b", RegexOption.IGNORE_CASE)
+    // Descriptions often label each block, for example
+    // "Kaadhal Kaditham Lyrics in Tamil :" followed later by the same title
+    // with "in English". The first label is skipped; a later one ends the
+    // block so a translation never lands in the sidecar.
+    private val LANGUAGE_LABEL = Regex(
+        "^\\s*.*\\b(?:lyrics?|பாடல்\\s+வரிகள்)\\b\\s*(?:in\\s+[\\p{L}]+)?\\s*[-–—:：]\\s*$",
+        RegexOption.IGNORE_CASE,
+    )
     private val STAMP = Regex("^\\s*\\[\\d{1,2}:\\d{2}(?:[.,]\\d{1,3})?]\\s*")
     private val URL_ONLY = Regex("^\\s*(?:https?://|www\\.)\\S+\\s*$", RegexOption.IGNORE_CASE)
     private val LRC_STAMP = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
@@ -117,20 +150,42 @@ object Lyrics {
         }
     }
 
-    /** Conservative description parser: heading or an explicit section marker. */
+    /** Conservative description parser: heading, language label or section marker. */
     internal fun fromDescription(description: String): String {
         if (description.isBlank()) return ""
         val lines = description.replace("\r\n", "\n").replace("\r", "\n")
             .split("\n").map { STAMP.replace(it.trimEnd(), "") }
 
-        var start = lines.indexOfFirst { heading(it) }
-        if (start >= 0) start += 1
-        if (start < 0) start = lines.indexOfFirst { SECTION.matches(it) }
-        if (start < 0) return ""
+        val starts = ArrayList<Int>()
+        lines.forEachIndexed { index, line ->
+            when {
+                heading(line) -> starts += index + 1
+                SECTION.matches(line) -> starts += index
+                languageLabel(line) -> starts += index + 1
+            }
+        }
+        val blocks = LinkedHashSet<String>()
+        for (start in starts) {
+            val text = blockFrom(lines, start)
+            if (text.isNotBlank()) blocks += text
+        }
+        if (blocks.isEmpty()) return ""
+        // Descriptions often carry an English translation and the original
+        // script. Prefer the non-Latin block: a translation is not sung.
+        return blocks.firstOrNull { scriptRatio(it) >= 0.2 } ?: blocks.first()
+    }
+
+    private fun blockFrom(lines: List<String>, start: Int): String {
+        // A block is often introduced by a language label such as
+        // "Kaadhal Kaditham Lyrics in Tamil :". Skip that one label; any
+        // later label marks a translation or a second language.
+        var first = start
+        while (first < lines.size && lines[first].isBlank()) first += 1
+        if (first < lines.size && languageLabel(lines[first])) first += 1
 
         val block = ArrayList<String>()
         var blankRun = 0
-        for (line in lines.drop(start)) {
+        for (line in lines.drop(first)) {
             val stripped = line.trim()
             if (stripped.isEmpty()) {
                 blankRun += 1
@@ -150,15 +205,28 @@ object Lyrics {
         return cleanLyrics(text)
     }
 
+    private fun scriptRatio(text: String): Double {
+        val letters = text.filter { it.isLetter() }
+        if (letters.isEmpty()) return 0.0
+        val nonLatin = letters.count {
+            !Character.UnicodeScript.of(it.code)
+                .name.equals("LATIN", ignoreCase = true)
+        }
+        return nonLatin.toDouble() / letters.length
+    }
+
     private fun heading(line: String): Boolean {
         val cleaned = line.trim().replace(Regex("^[^\\p{L}]+|[^\\p{L}]+$"), "")
         return HEADING.matches(cleaned)
     }
 
+    private fun languageLabel(line: String): Boolean = LANGUAGE_LABEL.matches(line)
+
     private fun shouldStop(line: String): Boolean {
         if (URL_ONLY.matches(line)) return true
         if (MARK.find(line) != null || CREDIT.find(line) != null) return true
         if (TRANSLATION.matches(line) || TRANSLATION_CREDIT.find(line) != null) return true
+        if (languageLabel(line)) return true
         return PROMO.find(line) != null &&
             listOf(":", "：", "@", "http", "www.").any { line.lowercase().contains(it) }
     }
@@ -175,6 +243,106 @@ object Lyrics {
         }
         return text
     }
+
+    // -------------------------------------------------------- Groq tag fill --
+
+    /**
+     * Read song facts from the description with Groq.
+     *
+     * Only values that appear in the description are returned, so a tag is
+     * never invented. The title is the song's own name, never the video title.
+     * A blank key or any failure returns an empty map and the download keeps
+     * the tags it already had.
+     */
+    internal fun tagsFromDescription(
+        key: String,
+        videoTitle: String,
+        channel: String,
+        description: String,
+        endpoint: String = GROQ_URL,
+    ): Map<String, String> {
+        if (key.isBlank() || description.isBlank()) return emptyMap()
+        val system =
+            "You read a video description for a music download. Return one JSON " +
+                "object with exactly these keys: title, artist, album, composer, " +
+                "year, publisher, copyright, genre. Copy a value only when the " +
+                "description states it; never guess. title is the song's own " +
+                "name, never the video title. album is the movie or album name. " +
+                "composer is the music director or songwriter. artist is the " +
+                "singer or performers. publisher and copyright are the label or " +
+                "rights line. year is the release year. genre may be inferred " +
+                "only when obvious. Use an empty string when unknown. Return " +
+                "only the JSON object."
+        val user = buildString {
+            append("Video title: ").append(videoTitle).append('\n')
+            append("Channel: ").append(channel).append("\n\n")
+            append("Description:\n")
+            append(description.take(12_000))
+        }
+        val body = MAPPER.createObjectNode().apply {
+            put("model", GROQ_TEXT_MODEL)
+            put("temperature", 0)
+            put("max_completion_tokens", 2048)
+            put("reasoning_effort", "low")
+            putObject("response_format").put("type", "json_object")
+            putArray("messages").apply {
+                addObject().put("role", "system").put("content", system)
+                addObject().put("role", "user").put("content", user)
+            }
+        }
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(90, TimeUnit.SECONDS)
+            .build()
+        var reply = groqRequest(client, endpoint, key, body)
+        if (reply.status == 400 && body.has("response_format")) {
+            body.remove("response_format")
+            reply = groqRequest(client, endpoint, key, body)
+        }
+        val data = parseObject(reply.content ?: return emptyMap()) ?: return emptyMap()
+        val normalized = normalizeForMatch(description)
+        val fields = listOf(
+            "title", "artist", "album", "composer", "year", "publisher",
+            "copyright", "genre",
+        )
+        val result = LinkedHashMap<String, String>()
+        for (field in fields) {
+            val value = data.path(field).asText("").trim().take(200)
+            if (value.isBlank()) continue
+            if (field == "year") {
+                if (!Regex("\\b(?:19|20)\\d{2}\\b").containsMatchIn(description)) continue
+                val year = Regex("\\b(?:19|20)\\d{2}\\b").find(value)?.value ?: continue
+                result[field] = year
+                continue
+            }
+            // genre is the only inferred field; everything else must be
+            // written in the description.
+            if (field != "genre" && !normalized.contains(normalizeForMatch(value))) {
+                continue
+            }
+            result[field] = value
+        }
+        return result
+    }
+
+    private fun parseObject(content: String): JsonNode? {
+        var text = content.trim()
+        if (text.startsWith("```")) {
+            text = text.removePrefix("```json").removePrefix("```")
+                .removeSuffix("```").trim()
+        }
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return runCatching { MAPPER.readTree(text.substring(start, end + 1)) }.getOrNull()
+    }
+
+    private fun normalizeForMatch(value: String): String = value
+        .lowercase(Locale.ROOT)
+        .replace('\u2019', '\'')
+        .replace(Regex("[^\\p{L}\\p{N}']+"), " ")
+        .trim()
 
     // ---------------------------------------------------- Groq romanization --
 
@@ -233,53 +401,149 @@ object Lyrics {
             }
         }
 
-        return try {
-            val body = MAPPER.createObjectNode().apply {
-                put("model", GROQ_TEXT_MODEL)
-                put("temperature", 0)
-                putObject("response_format").put("type", "json_object")
-                putArray("messages").apply {
-                    addObject().put("role", "system").put("content", ROMANIZE_SYSTEM)
-                    addObject().put("role", "user").put(
-                        "content",
-                        MAPPER.writeValueAsString(mapOf("lines" to lines)),
-                    )
-                }
-            }
-            val request = Request.Builder()
-                .url(endpoint)
-                .header("Authorization", "Bearer $key")
-                .header("Accept", "application/json")
-                .post(MAPPER.writeValueAsBytes(body).toRequestBody(JSON_MEDIA))
-                .build()
-            val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(45, TimeUnit.SECONDS)
-                .callTimeout(60, TimeUnit.SECONDS)
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return text
-                val answer = MAPPER.readTree(response.body?.string().orEmpty())
-                    .path("choices").path(0).path("message").path("content")
-                    .asText("")
-                val returned = parseLines(answer)
-                if (returned == null || returned.size != lines.size) return text
-                val romanized = lines.indices.map { index ->
-                    val source = lines[index]
-                    val value = returned[index].trim()
-                    when {
-                        source.isBlank() -> ""
-                        value.isBlank() -> return text
-                        else -> value
-                    }
-                }
-                prefixes.indices.joinToString("\n") { index ->
-                    prefixes[index] + romanized[index]
-                }
-            }
-        } catch (_: Exception) {
-            text
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(90, TimeUnit.SECONDS)
+            .build()
+        // Only non-blank lines are sent. A model tends to drop blank lines when
+        // it counts, which used to look like a short answer and forced the
+        // original text to be kept. The blanks are restored from the input, so
+        // one blank line can never fail a whole song.
+        val wanted = lines.indices.filter { lines[it].isNotBlank() }
+        val converted = ArrayList<String>(wanted.size)
+        for (indexes in wanted.chunked(GROQ_MAX_LINES_PER_REQUEST)) {
+            val chunk = indexes.map { lines[it] }
+            val batch = romanizeChunk(client, endpoint, key, chunk) ?: return text
+            converted.addAll(batch)
         }
+        var next = 0
+        val romanized = lines.map { line ->
+            if (line.isBlank()) "" else converted[next++]
+        }
+        // A translation is worse than the original script: a listener cannot
+        // sing it. Reject an English-meaning answer, and reject an answer that
+        // still contains the original non-Latin script.
+        if (looksTranslated(lines, romanized) ||
+            needsRomanization(romanized.joinToString("\n"))
+        ) {
+            return text
+        }
+        return prefixes.indices.joinToString("\n") { index ->
+            prefixes[index] + romanized[index]
+        }
+    }
+
+    private fun hasNonLatin(text: String): Boolean =
+        text.any { char ->
+            char.isLetter() && !Character.UnicodeScript.of(char.code)
+                .name.equals("LATIN", ignoreCase = true)
+        }
+
+    /** True when the answer explains the meaning instead of spelling the sound. */
+    private fun looksTranslated(
+        original: List<String>,
+        output: List<String>,
+    ): Boolean {
+        var checked = 0
+        var flagged = 0
+        for (index in original.indices) {
+            if (!hasNonLatin(original[index])) continue
+            checked += 1
+            val words = Regex("[a-zA-Z']+").findAll(
+                output.getOrElse(index) { "" }.lowercase(Locale.ROOT)
+            ).map { it.value }
+            if (words.count { it in ENGLISH_STOPWORDS } >= 2) flagged += 1
+        }
+        return checked >= 2 && flagged.toDouble() / checked >= 0.4
+    }
+
+    /**
+     * Romanize one small batch. JSON mode is preferred, but some Groq models
+     * reject it (HTTP 400); the prompt already asks for JSON, so a plain retry
+     * is safe and the same strict line-count check still applies.
+     */
+    private fun romanizeChunk(
+        client: OkHttpClient,
+        endpoint: String,
+        key: String,
+        lines: List<String>,
+    ): List<String>? {
+        val body = MAPPER.createObjectNode().apply {
+            put("model", GROQ_TEXT_MODEL)
+            put("temperature", 0)
+            put("max_completion_tokens", GROQ_MAX_COMPLETION_TOKENS)
+            // gpt-oss is a reasoning model. Low effort keeps its reasoning
+            // tokens small enough for the free per-minute limit, which a whole
+            // song otherwise hits after two batches.
+            put("reasoning_effort", "low")
+            putObject("response_format").put("type", "json_object")
+            putArray("messages").apply {
+                addObject().put("role", "system").put("content", ROMANIZE_SYSTEM)
+                addObject().put("role", "user").put(
+                    "content",
+                    MAPPER.writeValueAsString(mapOf("lines" to lines)),
+                )
+            }
+        }
+        var reply = groqRequest(client, endpoint, key, body)
+        if (reply.status == 400 && body.has("response_format")) {
+            body.remove("response_format")
+            reply = groqRequest(client, endpoint, key, body)
+        }
+        val returned = parseLines(reply.content ?: return null) ?: return null
+        if (returned.size != lines.size) return null
+        return lines.indices.map { index ->
+            val source = lines[index]
+            val value = returned[index].trim()
+            when {
+                source.isBlank() -> ""
+                value.isBlank() -> return null
+                else -> value
+            }
+        }
+    }
+
+    private data class GroqReply(val status: Int, val content: String?)
+
+    private fun groqRequest(
+        client: OkHttpClient,
+        endpoint: String,
+        key: String,
+        body: JsonNode,
+    ): GroqReply {
+        var reply = GroqReply(-1, null)
+        for (attempt in 0..2) {
+            reply = try {
+                val request = Request.Builder()
+                    .url(endpoint)
+                    .header("Authorization", "Bearer $key")
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "ReelRelay/Android")
+                    .post(MAPPER.writeValueAsBytes(body).toRequestBody(JSON_MEDIA))
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    val content = if (response.isSuccessful) {
+                        MAPPER.readTree(response.body?.string().orEmpty())
+                            .path("choices").path(0).path("message").path("content")
+                            .asText("")
+                            .takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    GroqReply(response.code, content)
+                }
+            } catch (_: Exception) {
+                GroqReply(-1, null)
+            }
+            val busy = reply.status == 429 || reply.status >= 500
+            if (!busy || attempt == 2) return reply
+            // Groq's free tier reports a per-minute token limit as 429. A
+            // short pause lets the next batch through instead of losing the
+            // whole sidecar.
+            runCatching { Thread.sleep(1_500L * (attempt + 1)) }
+        }
+        return reply
     }
 
     /** Extract the ``lines`` array from a JSON object, tolerating code fences. */
@@ -297,6 +561,149 @@ object Lyrics {
         val array = node.path("lines")
         if (!array.isArray) return null
         return array.map { it.asText("") }
+    }
+
+    // ------------------------------------------------------- Groq Whisper --
+
+    /**
+     * Transcribe a short audio sample into timed LRC lines.
+     *
+     * This runs only from the explicit Save Lyrics path. Whisper supplies the
+     * timings; the caller keeps the description text when transcription fails.
+     * A blank key, an unsupported answer or a failed request returns ``""`` so
+     * a sidecar never loses the lyrics it already has.
+     */
+    internal fun transcribeToLrc(
+        key: String,
+        audio: File,
+        endpoint: String = GROQ_AUDIO_URL,
+        preferredText: String = "",
+        durationSeconds: Int = 0,
+    ): String {
+        if (key.isBlank() || !audio.isFile || audio.length() == 0L) return ""
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .callTimeout(180, TimeUnit.SECONDS)
+            .build()
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("model", GROQ_WHISPER_MODEL)
+            .addFormDataPart("response_format", "verbose_json")
+            .addFormDataPart("temperature", "0")
+            .addFormDataPart("timestamp_granularities[]", "segment")
+            .addFormDataPart(
+                "file",
+                audio.name,
+                audio.asRequestBody("audio/mpeg".toMediaType()),
+            )
+            .build()
+        var reply = groqAudioRequest(client, endpoint, key, body)
+        if (reply.status == 429 || reply.status >= 500) {
+            // Whisper uploads are expensive; one short pause usually clears a
+            // per-minute limit without making the user wait for a full retry.
+            runCatching { Thread.sleep(1_500L) }
+            reply = groqAudioRequest(client, endpoint, key, body)
+        }
+        val root = reply.root ?: return ""
+        val segments = root.path("segments")
+        if (!segments.isArray) return ""
+        val starts = ArrayList<Double>()
+        val spoken = ArrayList<Pair<Double, String>>()
+        for (segment in segments) {
+            val text = segment.path("text").asText("").trim()
+            val start = segment.path("start").asDouble(-1.0)
+            if (start < 0) continue
+            starts += start
+            if (text.isNotEmpty()) spoken += start to text
+        }
+        if (starts.isEmpty()) return ""
+        // Save Lyrics keeps the description's words and borrows only the
+        // clock. A different line count is spread across the timed segments;
+        // on a song in another language the transcript's own words are often
+        // wrong, while the description is the published lyric text.
+        if (preferredText.isNotBlank()) {
+            return timedDescription(preferredText, starts, durationSeconds)
+        }
+        return spoken.joinToString("\n") { (start, text) ->
+            "[" + lrcTime(start) + "]" + text
+        }
+    }
+
+    private fun timedDescription(
+        plain: String,
+        starts: List<Double>,
+        durationSeconds: Int,
+    ): String {
+        val lines = plain.replace("\r\n", "\n").split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (lines.isEmpty() || starts.isEmpty()) return ""
+        val anchors = starts.sorted()
+        val times = DoubleArray(lines.size)
+        when {
+            lines.size == 1 -> times[0] = anchors[0]
+            anchors.size == 1 -> {
+                val end = maxOf(
+                    anchors[0] + 1.0,
+                    if (durationSeconds > 0) durationSeconds.toDouble() else anchors[0] + lines.size * 4.0,
+                )
+                val step = maxOf(0.05, (end - anchors[0]) / lines.size)
+                for (index in lines.indices) times[index] = anchors[0] + step * index
+            }
+            else -> {
+                val last = anchors.size - 1
+                for (index in lines.indices) {
+                    val position = index.toDouble() * last / (lines.size - 1)
+                    val lower = position.toInt()
+                    val upper = minOf(last, lower + 1)
+                    val fraction = position - lower
+                    times[index] =
+                        anchors[lower] + (anchors[upper] - anchors[lower]) * fraction
+                }
+            }
+        }
+        return lines.indices.joinToString("\n") { index ->
+            "[" + lrcTime(times[index]) + "]" + lines[index]
+        }
+    }
+
+    private fun lrcTime(seconds: Double): String {
+        val safe = seconds.coerceAtLeast(0.0)
+        val minutes = (safe / 60).toInt()
+        val rest = safe - minutes * 60
+        return String.format(Locale.ROOT, "%02d:%05.2f", minutes, rest)
+    }
+
+    private data class AudioReply(val status: Int, val root: JsonNode?)
+
+    private fun groqAudioRequest(
+        client: OkHttpClient,
+        endpoint: String,
+        key: String,
+        body: MultipartBody,
+    ): AudioReply {
+        return try {
+            val request = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $key")
+                .header("Accept", "application/json")
+                .header("User-Agent", "ReelRelay/Android")
+                .post(body)
+                .build()
+            client.newCall(request).execute().use { response ->
+                val root = if (response.isSuccessful) {
+                    runCatching {
+                        MAPPER.readTree(response.body?.string().orEmpty())
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                AudioReply(response.code, root)
+            }
+        } catch (_: Exception) {
+            AudioReply(-1, null)
+        }
     }
 
     // ------------------------------------------------------------- LRCLIB --

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from core import ai_lyrics, config, lyrics
@@ -186,6 +188,22 @@ def test_description_lyrics_drop_an_english_translation() -> None:
     assert "English Translation" not in text
 
 
+def test_verbatim_lyrics_reject_an_english_block_when_original_exists() -> None:
+    original = (
+        "காதல் என்பது ஒரு பூ\n"
+        "அது வாடினாலும் மணம் வீசும்\n"
+        "உன் நினைவுகள் என் உயிரில்"
+    )
+    translation = (
+        "Love is a flower\n"
+        "Even when it wilts, its scent lingers\n"
+        "Your memories in my life"
+    )
+    description = f"பாடல் வரிகள்:\n{original}\n\nEnglish meaning:\n{translation}"
+
+    assert ai_lyrics._verbatim_lyrics(translation, description) == ""
+
+
 def test_formatter_cannot_translate_a_line(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
 ) -> None:
@@ -226,7 +244,7 @@ def test_non_latin_lyrics_are_romanized_for_a_sidecar(
     )
     prompts: list[list[dict[str, str]]] = []
 
-    def chat(messages: list[dict[str, str]]) -> str:
+    def chat(messages: list[dict[str, str]], **_: object) -> str:
         prompts.append(messages)
         return (
             '{"lines": ["kaadhal enbadhu oru poo", '
@@ -249,6 +267,9 @@ def test_non_latin_lyrics_are_romanized_for_a_sidecar(
     # The words are read, not translated, and the shared cache keeps the
     # original script so an embedded copy is unaffected.
     assert result.plain == original
+    # The timed lines were built from the same text, so one romanization call
+    # serves both the plain and synced copies.
+    assert len(prompts) == 1
     system = prompts[0][0]["content"]
     assert "transliteration, not translation" in system
     assert "exactly as they sound" in system
@@ -279,7 +300,7 @@ def test_failed_romanization_keeps_the_original_script(
         synced="[00:01.00]காதல் என்பது ஒரு பூ",
     )
 
-    def fail(messages):
+    def fail(messages, **_):
         raise ai_lyrics.GroqError("Groq is busy.")
 
     monkeypatch.setattr(ai_lyrics, "_chat", fail)
@@ -297,10 +318,213 @@ def test_romanization_rejects_a_mismatched_line_count(
     monkeypatch.setattr(
         ai_lyrics,
         "_chat",
-        lambda messages: '{"lines": ["kaadhal enbadhu oru poo"]}',
+        lambda messages, **_: '{"lines": ["kaadhal enbadhu oru poo"]}',
     )
 
     assert ai_lyrics.romanize(result) is result
+
+
+def test_romanization_rejects_an_english_translation(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain=(
+            "காதல் என்பது ஒரு பூ\n"
+            "அது வாடினாலும் மணம் வீசும்\n"
+            "உன் நினைவுகள் என் உயிரில்\n"
+            "நீங்காத மழையாகப் பொழியும்"
+        ),
+    )
+    translation = [
+        "Love is a flower",
+        "Even when it wilts the scent is in the air",
+        "Your memories are in my life",
+        "They fall like a rain that never leaves",
+    ]
+    monkeypatch.setattr(
+        ai_lyrics,
+        "_chat",
+        lambda messages, **_: json.dumps({"lines": translation}),
+    )
+
+    assert ai_lyrics.romanize(result) is result
+
+
+def test_long_lyrics_are_romanized_in_batches(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="\n".join(f"காதல் வரி {index}" for index in range(1, 46)),
+    )
+    calls: list[int] = []
+
+    def chat(messages: list[dict[str, str]], **_: object) -> str:
+        request = json.loads(messages[-1]["content"].split("\n", 1)[-1])
+        lines = request["lines"]
+        calls.append(len(lines))
+        answer = [f"kaadhal vari {index}" for index in range(1, len(lines) + 1)]
+        return json.dumps({"lines": answer})
+
+    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+
+    romanized = ai_lyrics.romanize(result)
+
+    assert calls == [40, 5]
+    assert romanized.plain.splitlines()[-1] == "kaadhal vari 5"
+
+
+def test_bad_synced_romanization_falls_back_to_untimed_phonetics(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்",
+        synced="[00:01.00]முதல் வரி\n[00:05.00]இரண்டாம் வரி",
+    )
+    calls = {"count": 0}
+
+    def chat(messages: list[dict[str, str]], **_: object) -> str:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return json.dumps(
+                {
+                    "lines": [
+                        "kaadhal enbadhu oru poo",
+                        "athu vaadinaalum manam veesum",
+                    ]
+                }
+            )
+        # The timed block is a different text; make the model translate it.
+        return json.dumps({"lines": ["The first line", "And the second line"]})
+
+    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+
+    romanized = ai_lyrics.romanize(result)
+
+    assert romanized.plain == (
+        "kaadhal enbadhu oru poo\nathu vaadinaalum manam veesum"
+    )
+    assert romanized.synced == ""
+
+
+def test_blank_lines_are_not_sent_to_groq(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_DESCRIPTION,
+        plain=(
+            "காதல் என்பது ஒரு பூ\n"
+            "\n"
+            "அது வாடினாலும் மணம் வீசும்\n"
+            "\n"
+            "உன் நினைவுகள் என் உயிரில்"
+        ),
+    )
+    seen: list[list[str]] = []
+    options: list[dict[str, object]] = []
+
+    def chat(
+        messages: list[dict[str, str]], **kwargs: object
+    ) -> str:
+        options.append(kwargs)
+        request = json.loads(messages[-1]["content"].split("\n", 1)[-1])
+        seen.append(request["lines"])
+        answer = [
+            "kaadhal enbadhu oru poo",
+            "athu vaadinaalum manam veesum",
+            "un ninaivugal en uyiril",
+        ]
+        return json.dumps({"lines": answer})
+
+    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+
+    romanized = ai_lyrics.romanize(result)
+
+    assert seen == [
+        [
+            "காதல் என்பது ஒரு பூ",
+            "அது வாடினாலும் மணம் வீசும்",
+            "உன் நினைவுகள் என் உயிரில்",
+        ]
+    ]
+    assert options == [{"reasoning_effort": "low"}]
+    assert romanized.plain.splitlines() == [
+        "kaadhal enbadhu oru poo",
+        "",
+        "athu vaadinaalum manam veesum",
+        "",
+        "un ninaivugal en uyiril",
+    ]
+
+
+def test_synchronize_borrows_whisper_timings_for_the_same_lines(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_DESCRIPTION,
+        plain="காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்",
+    )
+    segments = [
+        {"start": 1.0, "text": "காதல் என்பது ஒரு பூ"},
+        {"start": 5.0, "text": "அது வாடினாலும் மணம் வீசும்"},
+    ]
+    monkeypatch.setattr(
+        ai_lyrics, "_transcribe", lambda info, duration: ("raw", "ta", segments)
+    )
+
+    synced = ai_lyrics.synchronize(result, sample_info, 213)
+
+    assert synced.plain == result.plain
+    assert synced.synced.splitlines() == [
+        "[00:01.00]காதல் என்பது ஒரு பூ",
+        "[00:05.00]அது வாடினாலும் மணம் வீசும்",
+    ]
+
+
+def test_synchronize_keeps_description_text_when_line_counts_differ(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_DESCRIPTION,
+        plain="line one\nline two\nline three\nline four",
+    )
+    segments = [
+        {"start": 1.0, "text": "something whispered"},
+        {"start": 5.0, "text": "another phrase"},
+    ]
+    monkeypatch.setattr(
+        ai_lyrics, "_transcribe", lambda info, duration: ("raw", "en", segments)
+    )
+
+    synced = ai_lyrics.synchronize(result, sample_info, 213)
+
+    assert synced.plain == result.plain
+    assert "something whispered" not in synced.synced
+    assert synced.synced.splitlines() == [
+        "[00:01.00]line one",
+        "[00:02.33]line two",
+        "[00:03.67]line three",
+        "[00:05.00]line four",
+    ]
+
+
+def test_synchronize_keeps_timed_lyrics_untouched(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
+) -> None:
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="one\ntwo",
+        synced="[00:01.00]one\n[00:05.00]two",
+    )
+
+    def fail(*args, **kwargs):
+        raise AssertionError("timed lyrics must not be transcribed again")
+
+    monkeypatch.setattr(ai_lyrics, "_transcribe", fail)
+
+    assert ai_lyrics.synchronize(result, sample_info, 213) is result
 
 
 def test_no_vocals_is_cached_as_a_negative_result(
@@ -394,26 +618,54 @@ def test_supported_tags_require_description_evidence() -> None:
     assert "publisher" not in tags
 
 
-def test_enrich_tags_fills_only_missing_fields_with_details(
+def test_enrich_tags_returns_every_supported_description_fact(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
 ) -> None:
     monkeypatch.setattr(
         ai_lyrics,
         "_description_data",
         lambda info: {
-            "tags": {"album": "Whenever You Need Somebody", "genre": "Pop"},
+            "tags": {
+                "title": "Kaadhal Kaditham",
+                "artist": "Unni Menon",
+                "album": "Jodi",
+                "composer": "A.R. Rahman",
+                "year": "1999",
+                "publisher": "Sony Music",
+                "copyright": "1999 Sony Music",
+                "genre": "Film",
+            },
             "inferred_tags": ["genre"],
             "warnings": [],
         },
     )
 
     values, details, warnings = ai_lyrics.enrich_tags(
-        sample_info, {"album": "User album"}
+        sample_info, {"album": "User album", "title": "Video title"}
     )
 
-    assert values == {"genre": "Pop"}
+    # The description is authoritative: a stale video title and album are
+    # replaced by the song name and movie/album.
+    assert values["title"] == "Kaadhal Kaditham"
+    assert values["album"] == "Jodi"
+    assert values["composer"] == "A.R. Rahman"
+    assert values["artist"] == "Unni Menon"
+    assert values["year"] == "1999"
+    assert values["publisher"] == "Sony Music"
+    assert values["copyright"] == "1999 Sony Music"
+    assert values["genre"] == "Film"
     assert details["genre"]["inferred"] is True
     assert warnings == []
+
+
+def test_tag_fields_include_the_song_name_and_artist() -> None:
+    assert "title" in ai_lyrics._TAG_FIELDS
+    assert "artist" in ai_lyrics._TAG_FIELDS
+    assert "album" in ai_lyrics._TAG_FIELDS
+    assert "composer" in ai_lyrics._TAG_FIELDS
+    assert "publisher" in ai_lyrics._TAG_FIELDS
+    assert "copyright" in ai_lyrics._TAG_FIELDS
+    assert "year" in ai_lyrics._TAG_FIELDS
 
 
 def test_lrc_timestamp_uses_two_centisecond_digits() -> None:

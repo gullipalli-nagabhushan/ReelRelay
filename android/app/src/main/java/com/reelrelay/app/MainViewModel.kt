@@ -42,6 +42,8 @@ data class MainUiState(
     val imageShape: String = "auto",
     /** Look up and attach lyrics (tags + a `.lrc` sidecar). */
     val saveLyrics: Boolean = false,
+    /** Fill title/artist/album/credits from the description with Groq. */
+    val fillTagsAi: Boolean = false,
     /** Save one caption track as a separate subtitle file. */
     val saveSubtitles: Boolean = false,
     val subtitleCode: String = "",
@@ -212,6 +214,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSaveLyrics(enabled: Boolean) {
         if (enabled == _state.value.saveLyrics) return
         _state.update { it.copy(saveLyrics = enabled) }
+    }
+
+    /** Fill song tags from the description with the saved Groq key. */
+    fun setFillTagsAi(enabled: Boolean) {
+        if (enabled == _state.value.fillTagsAi) return
+        _state.update { it.copy(fillTagsAi = enabled) }
     }
 
     fun setSaveSubtitles(enabled: Boolean) {
@@ -437,6 +445,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Replace video-derived tags with song facts from the description when the
+     * AI tag switch is on. A failure keeps the original tags.
+     */
+    private suspend fun withAiTags(meta: AudioMeta): AudioMeta {
+        if (!_state.value.fillTagsAi) return meta
+        val key = runCatching { SettingsStore.groqKey(app) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return meta
+        val tags = withContext(Dispatchers.IO) {
+            runCatching {
+                Lyrics.tagsFromDescription(
+                    key,
+                    meta.title,
+                    meta.artist,
+                    meta.description,
+                )
+            }.getOrDefault(emptyMap())
+        }
+        if (tags.isEmpty()) return meta
+        return meta.copy(
+            title = tags["title"] ?: meta.title,
+            artist = tags["artist"] ?: meta.artist,
+            album = tags["album"] ?: meta.album,
+            composer = tags["composer"] ?: meta.composer,
+            genre = tags["genre"] ?: meta.genre,
+            year = tags["year"] ?: meta.year,
+            publisher = tags["publisher"] ?: meta.publisher,
+            copyright = tags["copyright"] ?: meta.copyright,
+        )
+    }
+
     private suspend fun downloadSingle(
         url: String,
         title: String,
@@ -453,14 +494,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var lastStatusAt = 0L
         try {
             val cookies = cookiesPath()
+            val effectiveMeta = meta?.let { withAiTags(it) }
+            // With AI tags on, the description's song name is authoritative;
+            // fall back to the video title when the description did not state
+            // one. A name typed in the dialog still wins.
+            val effectiveTitle = if (fileName.isNullOrBlank()) {
+                effectiveMeta?.title ?: title
+            } else {
+                title
+            }
             val result = withContext(Dispatchers.IO) {
                 repository.download(
                     url,
-                    title,
+                    effectiveTitle,
                     choice,
                     processId,
                     cookies,
-                    meta,
+                    effectiveMeta,
                     settings,
                     fileName,
                     extras,

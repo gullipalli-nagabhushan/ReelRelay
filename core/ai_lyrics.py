@@ -57,19 +57,39 @@ _SEGMENT_CHUNK = 80
 _NON_LATIN_MIN = 8
 _NON_LATIN_RATIO = 0.2
 _LRC_PREFIX = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.,]\d{1,3})?\])+)(.*)$")
+_ROMANIZE_CHUNK = 40
+# Function words that show a line was translated into English instead of
+# spelled phonetically. Used only to reject a bad Groq answer, never to edit it.
+_ENGLISH_STOPWORDS = frozenset(
+    {
+        "the", "a", "an", "and", "or", "but", "is", "are", "was", "were",
+        "be", "been", "being", "to", "of", "in", "on", "at", "for", "with",
+        "from", "by", "as", "into", "about", "you", "your", "yours", "i",
+        "me", "my", "mine", "we", "our", "ours", "he", "him", "his", "she",
+        "her", "hers", "they", "them", "their", "theirs", "it", "its",
+        "this", "that", "these", "those", "not", "no", "do", "does", "did",
+        "have", "has", "had", "will", "would", "can", "could", "should",
+        "never", "all", "so", "just", "like", "when", "what", "who", "how",
+        "why", "if", "then", "than", "love", "heart", "life", "come", "go",
+        "don't", "can't", "won't", "isn't", "aren't",
+    }
+)
 _ROMANIZE_SYSTEM = (
     "You romanize song lyrics into Latin letters (the English alphabet) exactly "
-    "as they sound when sung. This is transliteration, not translation: do not "
-    "translate the meaning, do not explain, and do not add, drop or reorder "
-    "words. Keep English or already Latin-script words unchanged, and keep "
-    "[unclear] markers. Return one JSON object with a \"lines\" array that has "
-    "exactly one string for every input line, in the same order. When the input "
-    "also has a \"synced\" array, return a \"synced\" array with exactly one "
-    "string for every input synced line, in the same order. Keep blank lines "
-    "blank. Never merge or split lines. If a word cannot be romanized, keep it "
-    "as written."
+    "as they sound when sung. This is transliteration, not translation: never "
+    "replace a word with its English meaning, never explain, and never add, "
+    "drop or reorder words. For example, Tamil \"காதல் என்பது ஒரு பூ\" becomes "
+    "\"kaadhal enbadhu oru poo\", never \"love is a flower\". Keep English or "
+    "already Latin-script words unchanged, and keep [unclear] markers. Return "
+    "one JSON object with a \"lines\" array that has exactly one string for "
+    "every input line, in the same order. When the input also has a \"synced\" "
+    "array, return a \"synced\" array with exactly one string for every input "
+    "synced line, in the same order. Keep blank lines blank. Never merge or "
+    "split lines. If a word cannot be romanized, keep it as written."
 )
 _TAG_FIELDS = (
+    "title",
+    "artist",
     "album",
     "year",
     "composer",
@@ -268,19 +288,23 @@ def resolve(
         return cached, True
 
     free = lyrics.probe_result(info, tags, duration)
-    if free.available:
-        _CACHE.put(key, free)
-        return free, False
     if not use_ai:
         # Do not cache a free "no lyrics" outcome when AI was not requested:
         # the user may tick the AI box next and expect the transcription path.
+        if free.available:
+            _CACHE.put(key, free)
         return free, False
 
+    # AI lyrics read the description first and transcribe only when it has no
+    # lyrics block. LRCLIB is a last resort: a matching record can be a
+    # translation in another language, which is not what the singer sings.
     with _EXTRACT_LOCK:
         cached = _CACHE.get(key)
         if cached is not None:
             return cached, True
         result = _extract(info, tags, duration)
+        if not result.available and free.available:
+            result = free
         _CACHE.put(key, result)
         return result, False
 
@@ -302,6 +326,21 @@ def _extract(
     warnings: list[str] = []
     description_data: dict[str, Any] = {}
     description = str(info.get("description") or "").strip()
+
+    # The deterministic parser is free and precise when it matches, and it
+    # now prefers the original-language block over an English translation.
+    description_text = lyrics.from_description(info)
+    if description_text:
+        label = lyrics.describe(
+            lyrics.SOURCE_DESCRIPTION, text=description_text
+        )["label"]
+        return lyrics.Result(
+            source=lyrics.SOURCE_DESCRIPTION,
+            plain=description_text,
+            formatted=description_text,
+            label=label,
+        )
+
     if description:
         try:
             description_data = _description_data(info)
@@ -407,6 +446,117 @@ def _extract(
     )
 
 
+def synchronize(
+    result: lyrics.Result,
+    info: dict[str, Any],
+    duration: int,
+) -> lyrics.Result:
+    """Add Whisper timings to a saved ``.lrc`` without losing its words.
+
+    Save Lyrics is the only flow that calls Whisper. The description (or
+    LRCLIB) still supplies the text; when the line counts match, those lines
+    are paired with Whisper's timings. Otherwise Whisper's formatted transcript
+    is used so the file is still synchronized. Any failure returns ``result``
+    unchanged, so a sidecar never loses lyrics.
+    """
+    if not result.available or result.synced:
+        return result
+    status = availability(info)
+    if not status["lyrics_enabled"]:
+        return result
+
+    try:
+        _raw, language, segments = _transcribe(info, duration)
+    except GroqError as exc:
+        logger.info("Timed lyrics transcription failed: %s", exc)
+        return result
+    if not segments:
+        return result
+
+    # Keep the description's words and borrow only Whisper's clock. Replacing
+    # them with the transcript loses the author's line breaks and, on songs in
+    # another language, can keep a mistranscribed intro instead of the real
+    # lyrics. If the line counts differ, spread the described lines across the
+    # timed segments so the file is still synchronized.
+    description_lines = [line for line in result.plain.splitlines() if line.strip()]
+    if description_lines:
+        synced = _timed_description(result.plain, segments, duration)
+        if synced:
+            return replace(result, synced=_clean_lrc(synced))
+        return result
+
+    try:
+        description_data = (
+            _description_data(info)
+            if str(info.get("description") or "").strip()
+            else {}
+        )
+    except GroqError:
+        description_data = {}
+    try:
+        _plain, synced, _has, _language, _warnings = _format_segments(
+            segments, description_data=description_data, language=language
+        )
+    except GroqError:
+        synced = _lrc_from_segments(
+            segments, [segment["text"] for segment in segments]
+        )
+    if not synced:
+        return result
+    return replace(result, synced=_clean_lrc(synced))
+
+
+def _timed_description(
+    plain: str,
+    segments: list[dict[str, Any]],
+    duration: int,
+) -> str:
+    """Put a description's lines on Whisper's timeline without changing them."""
+    lines = [line.rstrip() for line in plain.replace("\r\n", "\n").split("\n")]
+    used = [line for line in lines if line.strip()]
+    if not used:
+        return ""
+
+    starts: list[float] = []
+    for segment in segments:
+        if not str(segment.get("text") or "").strip():
+            continue
+        try:
+            starts.append(max(0.0, float(segment.get("start") or 0.0)))
+        except (TypeError, ValueError):
+            continue
+    starts.sort()
+    if not starts:
+        return ""
+
+    if len(used) == 1:
+        times = [starts[0]]
+    elif len(starts) == 1:
+        end = max(starts[0] + 1.0, float(duration or 0))
+        step = max(0.05, (end - starts[0]) / len(used))
+        times = [starts[0] + step * index for index in range(len(used))]
+    else:
+        last = len(starts) - 1
+        times = []
+        for index in range(len(used)):
+            position = index * last / (len(used) - 1)
+            lower = int(position)
+            upper = min(last, lower + 1)
+            fraction = position - lower
+            times.append(
+                starts[lower] + (starts[upper] - starts[lower]) * fraction
+            )
+
+    timed = []
+    next_time = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        timed.append(f"{_lrc_timestamp(times[next_time])}{line.strip()}")
+        next_time += 1
+    return "\n".join(timed)
+
+
 # --------------------------------------------------------------------------- #
 # Description interpretation (GPT OSS 20B)
 # --------------------------------------------------------------------------- #
@@ -444,14 +594,19 @@ def _interpret_description(description: str, *, title: str, artist: str) -> dict
         "Copy a value only when the description states it; never guess artist, "
         "title, album, year, composer, track, disc, copyright, publisher or "
         "ISRC. Use an empty string for unknown values. "
+        "title must be the song's own name, never the video title. album is the "
+        "movie or album name. composer is the music director or songwriter. "
+        "artist is the singer or performers. publisher and copyright are the "
+        "label or rights line. year is the release year. These details are "
+        "required whenever the description states them. "
         "genre and mood may be inferred; list those field names in inferred_tags. "
         "Set has_lyrics to true only when the description contains the actual "
         "lyric text, not a credit line such as 'Lyrics: Stock Aitken Waterman'. "
         "When has_lyrics is true, copy the complete lyric block verbatim into "
         "the lyrics field, preserving every word and line break. Keep lyrics in "
         "their original language and script; if the description puts a "
-        "translation or romanization next to the original, copy only the "
-        "original. "
+        "translation, transliteration or romanization next to the original, "
+        "copy only the original-language block, never the English translation. "
         "Never invent, complete, translate, paraphrase or guess lyrics. "
         "warnings is an array of short strings; use [] when there are none."
     )
@@ -527,12 +682,14 @@ def _supported_tags(
 def enrich_tags(
     info: dict[str, Any], existing: dict[str, str]
 ) -> tuple[dict[str, str], dict[str, dict[str, Any]], list[str]]:
-    """Suggest missing tags from the description.
+    """Suggest tags from facts stated in the description.
 
-    Returns ``(values, details, warnings)``. Only empty fields are suggested,
-    and every value is either a fact stated in the description or an explicitly
-    marked genre inference. This function never raises; a failed description
-    call simply returns no suggestions.
+    Returns ``(values, details, warnings)``. Every value is either a fact stated
+    in the description or an explicitly marked genre inference. The caller
+    decides what to replace: the web AI-fill button applies all returned values
+    because the description is authoritative for song name, movie/album,
+    composer, artists, publisher, copyright and year. This function never
+    raises; a failed description call simply returns no suggestions.
     """
     status = availability(info)
     if not status["configured"] or not status["tags_enabled"]:
@@ -550,7 +707,7 @@ def enrich_tags(
     values: dict[str, str] = {}
     details: dict[str, dict[str, Any]] = {}
     for field, value in (data.get("tags") or {}).items():
-        if existing.get(field):
+        if not value:
             continue
         values[field] = value
         details[field] = {
@@ -568,6 +725,13 @@ def _verbatim_lyrics(candidate: Any, description: str) -> str:
     )
     if len(text) < 40:
         return ""
+    # A description may offer the original script plus an English translation.
+    # The model is told to keep the original, but if it chooses the translation
+    # while a real non-Latin block is present, refuse it: a translated line is
+    # not what the singer sings.
+    if _non_latin_ratio(text) < 0.2 and _has_non_latin_block(description):
+        logger.info("Description lyrics looked translated; ignoring that block")
+        return ""
     source = _match_text(description)
     lines = [line for line in text.splitlines() if len(_match_text(line)) >= 8]
     if len(lines) < 2:
@@ -576,6 +740,37 @@ def _verbatim_lyrics(candidate: Any, description: str) -> str:
     if hits != len(lines):
         return ""
     return text
+
+
+def _non_latin_ratio(text: str) -> float:
+    """Share of alphabetic characters that use a non-Latin script."""
+    letters = [char for char in str(text or "") if char.isalpha()]
+    if not letters:
+        return 0.0
+    non_latin = sum(
+        1
+        for char in letters
+        if not unicodedata.name(char, "").startswith("LATIN")
+    )
+    return non_latin / len(letters)
+
+
+def _has_non_latin_block(description: str, minimum_lines: int = 2) -> bool:
+    """True when the description has a run of real non-Latin lines.
+
+    Two consecutive lines of 8+ letters are enough. Credits or a translated
+    title rarely form that shape, while an original-language lyrics block does.
+    """
+    run = 0
+    for line in str(description or "").splitlines():
+        stripped = line.strip()
+        if len(stripped) >= 8 and _non_latin_ratio(stripped) >= 0.2:
+            run += 1
+            if run >= minimum_lines:
+                return True
+        else:
+            run = 0
+    return False
 
 
 def _match_text(value: str) -> str:
@@ -936,14 +1131,94 @@ def _romanized_lines(value: Any, original: list[str]) -> list[str] | None:
     return output
 
 
+def _has_non_latin(text: str) -> bool:
+    return any(
+        not unicodedata.name(char, "").startswith("LATIN")
+        for char in str(text or "")
+        if char.isalpha()
+    )
+
+
+def _looks_translated(original: list[str], output: list[str]) -> bool:
+    """True when the answer looks like an English translation.
+
+    A phonetic line may contain an English loanword, so a single common word
+    is allowed. Several function words in most non-Latin lines mean the model
+    explained the meaning instead of spelling the sound.
+    """
+    checked = 0
+    flagged = 0
+    for source, value in zip(original, output):
+        if not _has_non_latin(source):
+            continue
+        checked += 1
+        words = re.findall(r"[a-zA-Z']+", str(value).casefold())
+        hits = sum(1 for word in words if word in _ENGLISH_STOPWORDS)
+        if hits >= 2:
+            flagged += 1
+    return checked >= 2 and flagged / checked >= 0.4
+
+
+def _romanize_chunked(
+    values: list[str], key: str, hint: str
+) -> list[str] | None:
+    """Romanize in small batches so a long song never truncates the answer.
+
+    Only non-blank lines are sent. A model tends to drop blank lines when it
+    counts, which used to look like a short answer and forced the caller to
+    keep the original text. The blanks are put back from the input afterwards,
+    so one blank line can never fail a whole song.
+    """
+    wanted = [index for index, line in enumerate(values) if line.strip()]
+    if not wanted:
+        return ["" for _ in values]
+
+    converted: list[str] = []
+    for start in range(0, len(wanted), _ROMANIZE_CHUNK):
+        indexes = wanted[start : start + _ROMANIZE_CHUNK]
+        chunk = [values[index] for index in indexes]
+        try:
+            content = _chat(
+                [
+                    {"role": "system", "content": _ROMANIZE_SYSTEM},
+                    {
+                        "role": "user",
+                        "content": hint
+                        + json.dumps({key: chunk}, ensure_ascii=False),
+                    },
+                ],
+                reasoning_effort="low",
+            )
+            data = _json_object(content)
+        except GroqError as exc:
+            logger.info("Lyrics romanization failed: %s", exc)
+            return None
+        mapped = _romanized_lines(data.get(key), chunk)
+        if mapped is None:
+            logger.info("Lyrics romanization returned an unexpected line count")
+            return None
+        converted.extend(mapped)
+
+    output: list[str] = []
+    next_line = 0
+    for line in values:
+        if line.strip():
+            output.append(converted[next_line])
+            next_line += 1
+        else:
+            output.append("")
+    return output
+
+
 def romanize(result: lyrics.Result) -> lyrics.Result:
     """Turn non-Latin lyrics into phonetic Latin letters without translating.
 
     This is how the words are read, not what they mean: each line is spelled
     with English letters so a listener can sing along. The language is
-    preserved. A missing key, a failed request or an unexpected line count
-    keeps the original lyrics rather than losing text. The shared lyrics cache
-    is never modified, so an embedded copy can stay in the original script.
+    preserved. A missing key, a failed request, a translation-shaped answer or
+    an unexpected line count keeps the original lyrics rather than losing text.
+    The shared lyrics cache is never modified, so an embedded copy can stay in
+    the original script.
     """
     if (
         not result.available
@@ -966,39 +1241,58 @@ def romanize(result: lyrics.Result) -> lyrics.Result:
                 synced_prefixes.append("")
                 synced_lines.append(line)
 
-    request: dict[str, list[str]] = {"lines": plain_lines}
-    if synced_lines:
-        request["synced"] = synced_lines
     hint = f"Language: {result.language}\n" if result.language else ""
-    try:
-        content = _chat(
-            [
-                {"role": "system", "content": _ROMANIZE_SYSTEM},
-                {
-                    "role": "user",
-                    "content": hint + json.dumps(request, ensure_ascii=False),
-                },
-            ]
-        )
-        data = _json_object(content)
-    except GroqError as exc:
-        logger.info("Lyrics romanization failed: %s", exc)
-        return result
-
-    romanized = _romanized_lines(data.get("lines"), plain_lines)
+    romanized = _romanize_chunked(plain_lines, "lines", hint)
     if romanized is None:
-        logger.info("Lyrics romanization returned an unexpected line count")
+        return result
+    if _looks_translated(plain_lines, romanized) or _needs_romanization(
+        "\n".join(romanized)
+    ):
+        logger.info(
+            "Lyrics romanization looked like a translation; keeping the original"
+        )
         return result
 
     synced = ""
     if synced_lines:
-        mapped = _romanized_lines(data.get("synced"), synced_lines)
-        if mapped is None:
-            logger.info("Lyrics romanization returned an unexpected synced line count")
-            return result
-        synced = "\n".join(
-            prefix + text for prefix, text in zip(synced_prefixes, mapped)
-        )
+        plain_used = [line.strip() for line in plain_lines if line.strip()]
+        synced_used = [line.strip() for line in synced_lines if line.strip()]
+        if synced_used == plain_used:
+            # Save Lyrics builds the timed file from the same description
+            # lines, so reuse the phonetic answer instead of paying for a
+            # second request (and risking the per-minute limit).
+            roman_used = [line for line in romanized if line.strip()]
+            mapped: list[str] = []
+            next_used = 0
+            for line in synced_lines:
+                if line.strip():
+                    mapped.append(roman_used[next_used])
+                    next_used += 1
+                else:
+                    mapped.append("")
+            synced = "\n".join(
+                prefix + text for prefix, text in zip(synced_prefixes, mapped)
+            )
+        else:
+            mapped = _romanize_chunked(synced_lines, "synced", hint)
+            if mapped is None:
+                logger.info(
+                    "Synced lyrics romanization failed; keeping the untimed "
+                    "phonetic lyrics"
+                )
+                synced = ""
+            elif _looks_translated(synced_lines, mapped) or _needs_romanization(
+                "\n".join(mapped)
+            ):
+                logger.info(
+                    "Synced lyrics romanization looked like a translation; "
+                    "keeping the untimed phonetic lyrics"
+                )
+                synced = ""
+            else:
+                synced = "\n".join(
+                    prefix + text for prefix, text in zip(synced_prefixes, mapped)
+                )
 
     plain = "\n".join(romanized)
     label = result.label or lyrics.describe(
@@ -1072,13 +1366,24 @@ def _backoff(attempt: int, response: httpx.Response | None = None) -> float:
     return min(20.0, max(retry_after, 1.5 * (2**attempt))) + random.uniform(0, 0.5)
 
 
-def _chat(messages: list[dict[str, str]]) -> str:
+def _chat(
+    messages: list[dict[str, str]],
+    *,
+    reasoning_effort: str | None = None,
+    max_completion_tokens: int = 8192,
+) -> str:
     body: dict[str, Any] = {
         "model": config.GROQ_TEXT_MODEL,
         "messages": messages,
         "temperature": 0,
+        # gpt-oss is a reasoning model: its reasoning tokens count against the
+        # completion budget. The default budget can run out before the JSON
+        # lyrics are written, so ask for room for a whole song.
+        "max_completion_tokens": max_completion_tokens,
         "response_format": {"type": "json_object"},
     }
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
     try:
         response = _request("POST", "/chat/completions", json=body)
     except GroqError as exc:

@@ -119,6 +119,32 @@ object FfmpegRunner {
         run(context, args)
     }
 
+    /**
+     * Extracts a small mono MP3 sample for Groq Whisper.
+     *
+     * Saving lyrics is the only caller. The sample is limited to [seconds] so a
+     * long song never exceeds Groq's upload or the app's data budget.
+     */
+    suspend fun extractAudioSample(
+        context: Context,
+        source: File,
+        output: File,
+        seconds: Int = 600,
+    ) {
+        val args = mutableListOf(
+            "-y",
+            "-i", source.absolutePath,
+            "-t", seconds.coerceAtLeast(1).toString(),
+            "-vn",
+            "-ac", "1",
+            "-ar", "16000",
+            "-b:a", "48k",
+            "-f", "mp3",
+            output.absolutePath,
+        )
+        run(context, args)
+    }
+
     /** Decodes any image the bundled ffmpeg understands into a JPEG file. */
     suspend fun toJpeg(context: Context, source: File, output: File) {
         run(

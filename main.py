@@ -684,10 +684,18 @@ async def api_lrc(
             int(info.get("duration") or 0),
             use_ai=ai,
         )
-        # A saved .lrc is meant for singing along, so non-Latin lyrics are
-        # spelled phonetically in English letters. This is transliteration,
-        # never translation; the original text is kept if Groq is unavailable.
+        # A saved .lrc is meant for singing along, so it always gets timings
+        # when Save Lyrics can transcribe, and non-Latin lyrics are spelled
+        # phonetically in English letters. This is transliteration, never
+        # translation; the original text is kept if Groq is unavailable.
         if result is not None:
+            if ai:
+                result = await run_in_threadpool(
+                    ai_lyrics.synchronize,
+                    result,
+                    info,
+                    int(info.get("duration") or 0),
+                )
             result = await run_in_threadpool(ai_lyrics.romanize, result)
     except (ExtractionError, UnavailableError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=422)

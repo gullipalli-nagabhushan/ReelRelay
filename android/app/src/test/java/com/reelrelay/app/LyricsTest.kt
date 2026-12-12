@@ -116,4 +116,52 @@ class LyricsTest {
 
         assertEquals("one\n\ntwo\n\nthree", result)
     }
+
+    @Test
+    fun `decorated heading skips a language label and stops at a translation`() {
+        val description = """
+            ⏩⏩ Lyrics ⏪⏪
+
+            Kaadhal Kaditham Lyrics in Tamil :
+            காதல் கடிதம் தீட்டவே
+            மேகம் எல்லாம் காகிதம் வானின்
+            நீலம் கொண்டு வா பேனா மையோ
+            தீர்ந்திடும் சந்திரனும் சூரியனும்
+
+            Kaadhal Kaditham Lyrics in English :
+            Kaadhal kaditham theettavae megam ellaam kaagitham
+            Vaanin neelam konduvaa penaa maiyo theernthidum
+            Chandhiranum sooriyanum anjal kaarargal
+        """.trimIndent()
+
+        val lyrics = Lyrics.fromDescription(description)
+
+        assertTrue(lyrics.contains("காதல் கடிதம் தீட்டவே"))
+        assertTrue(!lyrics.contains("Lyrics in Tamil"))
+        assertTrue(!lyrics.contains("Lyrics in English"))
+        assertTrue(!lyrics.contains("Vaanin neelam"))
+    }
+
+    @Test
+    fun `the original script wins over an english block`() {
+        val description = """
+            English Lyrics:
+            Love is a flower
+            Even when it wilts its scent remains
+            Your memories are in my life
+            They fall like a rain that never leaves
+
+            Tamil Lyrics:
+            காதல் என்பது ஒரு பூ
+            அது வாடினாலும் மணம் வீசும்
+            உன் நினைவுகள் என் உயிரில்
+            நீங்காத மழையாகப் பொழியும்
+        """.trimIndent()
+
+        val lyrics = Lyrics.fromDescription(description)
+
+        assertTrue(lyrics.contains("காதல் என்பது ஒரு பூ"))
+        assertTrue(!lyrics.contains("Love is a flower"))
+        assertTrue(!lyrics.contains("Tamil Lyrics"))
+    }
 }

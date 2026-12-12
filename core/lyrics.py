@@ -150,6 +150,14 @@ _TRANSLATION = re.compile(
     re.IGNORECASE,
 )
 _TRANSLATION_CREDIT = re.compile(r"^\s*translated\s+by\b", re.IGNORECASE)
+# Descriptions often label each block, for example
+# "Kaadhal Kaditham Lyrics in Tamil :" followed later by the same title
+# with "in English". The first label is skipped; a later one ends the block
+# so a translation never lands in the sidecar.
+_LANGUAGE_LABEL = re.compile(
+    r"^\s*.*\b(?:lyrics?|பாடல்\s+வரிகள்)\b\s*(?:in\s+\w+)?\s*[-–—:：]\s*$",
+    re.IGNORECASE,
+)
 _STAMP = re.compile(r"^\s*\[\d{1,2}:\d{2}(?:[.,]\d{1,3})?\]\s*")
 _LRC_META = re.compile(
     r"^\s*\[(?:ar|ti|al|by|offset|re|ve|length|au):[^\]]*\]\s*$", re.IGNORECASE
@@ -169,9 +177,27 @@ _USER_AGENT = (
 
 
 def _heading(line: str) -> bool:
-    """True for a line that is only a lyrics heading, ignoring emoji."""
-    cleaned = line.strip().strip("\ufe0f🎤🎵🎶🎧🎙🎸 ")
+    """True for a line that is only a lyrics heading, ignoring decoration."""
+    cleaned = re.sub(r"^[\W\d_]+|[\W\d_]+$", "", line.strip())
     return bool(_HEADING.match(cleaned))
+
+
+def _language_label(line: str) -> bool:
+    """True for a label such as ``Song Lyrics in Tamil :``."""
+    return bool(_LANGUAGE_LABEL.match(line))
+
+
+def _script_ratio(text: str) -> float:
+    """Share of alphabetic characters that use a non-Latin script."""
+    letters = [char for char in text if char.isalpha()]
+    if not letters:
+        return 0.0
+    non_latin = sum(
+        1
+        for char in letters
+        if not unicodedata.name(char, "").startswith("LATIN")
+    )
+    return non_latin / len(letters)
 
 
 def _plain_from_synced(synced: str) -> str:
@@ -207,6 +233,7 @@ def _should_stop(line: str) -> bool:
         or _URL_ONLY.match(line)
         or _TRANSLATION.match(line)
         or _TRANSLATION_CREDIT.match(line)
+        or _language_label(line)
     ):
         return True
     if _PROMO.match(line):
@@ -235,9 +262,13 @@ def from_description(info: dict[str, Any]) -> str:
     """Return the lyrics block in a video description, or ``""``.
 
     The parser is deliberately conservative. It accepts a block only after an
-    explicit "Lyrics" heading, or starting at an explicit ``[Verse]`` /
-    ``[Chorus]`` marker. This avoids embedding a description's promo text or
-    credits as if it were a song.
+    explicit "Lyrics" heading, a language label such as "Tamil Lyrics :", or an
+    explicit ``[Verse]`` / ``[Chorus]`` marker. This avoids embedding a
+    description's promo text or credits as if it were a song.
+
+    Descriptions often carry the original-language lyrics and an English
+    translation side by side. When both are present, the non-Latin block wins,
+    because a translation is not what the singer actually sings.
     """
     description = str(info.get("description") or "")
     if not description:
@@ -248,22 +279,47 @@ def from_description(info: dict[str, Any]) -> str:
         for line in description.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     ]
 
-    start: int | None = None
+    starts: list[int] = []
     for index, line in enumerate(lines):
         if _heading(line):
-            start = index + 1
-            break
-    if start is None:
-        for index, line in enumerate(lines):
-            if _SECTION.match(line):
-                start = index
-                break
-    if start is None:
+            starts.append(index + 1)
+        elif _SECTION.match(line):
+            starts.append(index)
+        elif _language_label(line):
+            starts.append(index + 1)
+
+    blocks: list[str] = []
+    seen: set[str] = set()
+    for start in starts:
+        text = _block_from(lines, start)
+        if text and text not in seen:
+            seen.add(text)
+            blocks.append(text)
+    if not blocks:
         return ""
+
+    # Prefer the original script when the description also carries a
+    # translation or a romanized version in Latin letters.
+    for text in blocks:
+        if _script_ratio(text) >= 0.2:
+            return text
+    return blocks[0]
+
+
+def _block_from(lines: list[str], start: int) -> str:
+    """Extract one candidate lyrics block starting at ``start``."""
+    # A block is often introduced by a language label such as
+    # "Kaadhal Kaditham Lyrics in Tamil :". Skip that one label; any later
+    # label marks a translation or a second language and ends the block.
+    first = start
+    while first < len(lines) and not lines[first].strip():
+        first += 1
+    if first < len(lines) and _language_label(lines[first]):
+        first += 1
 
     block: list[str] = []
     blank_run = 0
-    for line in lines[start:]:
+    for line in lines[first:]:
         stripped = line.strip()
         if not stripped:
             blank_run += 1
