@@ -351,6 +351,24 @@ def test_romanization_rejects_an_english_translation(
     assert ai_lyrics.romanize(result) is result
 
 
+def test_romanization_rejects_a_lone_translated_word(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A one-word line used to slip past the function-word check: "book" has no
+    # stopwords, but it is still the meaning of പുസ്തകം instead of its sound.
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="എന്റെ പുസ്തകം\nനിന്റെ പുസ്തകം",
+    )
+    monkeypatch.setattr(
+        ai_lyrics,
+        "_chat",
+        lambda messages, **_: json.dumps({"lines": ["my book", "your book"]}),
+    )
+
+    assert ai_lyrics.romanize(result) is result
+
+
 def test_long_lyrics_are_romanized_in_batches(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

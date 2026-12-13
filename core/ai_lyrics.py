@@ -74,6 +74,20 @@ _ENGLISH_STOPWORDS = frozenset(
         "don't", "can't", "won't", "isn't", "aren't",
     }
 )
+# Concrete English words a translation reaches for. A phonetic line may
+# accidentally spell one of these, so a single hit is only suspicious on a very
+# short line. Two or more hits mean the model wrote the meaning, not the sound.
+_ENGLISH_MEANINGS = frozenset(
+    {
+        "book", "books", "love", "heart", "hearts", "flower", "flowers",
+        "soul", "dream", "dreams", "heaven", "angel", "angels", "destiny",
+        "forever", "together", "beautiful", "beauty", "memory", "memories",
+        "scent", "fragrance", "moonlight", "sunshine", "sunlight", "starlight",
+        "butterfly", "nightingale", "beloved", "darling", "sweetheart",
+        "lonely", "loneliness", "happiness", "sorrow", "tears", "rainbow",
+        "firefly", "mountain", "river", "garden", "village", "motherland",
+    }
+)
 _ROMANIZE_SYSTEM = (
     "You convert song lyrics into Latin letters (the English alphabet) exactly "
     "as they sound when sung. This is transliteration, not translation: every "
@@ -1150,7 +1164,10 @@ def _looks_translated(original: list[str], output: list[str]) -> bool:
 
     A phonetic line may contain an English loanword, so a single common word
     is allowed. Several function words in most non-Latin lines mean the model
-    explained the meaning instead of spelling the sound.
+    explained the meaning instead of spelling the sound. A concrete meaning
+    word ("book" for പുസ്തകം) is also rejected when it fills a short line or
+    repeats across the song, which catches a lone translated word that the
+    function-word check used to miss.
     """
     checked = 0
     flagged = 0
@@ -1158,11 +1175,29 @@ def _looks_translated(original: list[str], output: list[str]) -> bool:
         if not _has_non_latin(source):
             continue
         checked += 1
-        words = re.findall(r"[a-zA-Z']+", str(value).casefold())
-        hits = sum(1 for word in words if word in _ENGLISH_STOPWORDS)
-        if hits >= 2:
+        text = str(value).casefold()
+        words = re.findall(r"[a-zA-Z']+", text)
+        if not words:
+            continue
+        stop_hits = sum(1 for word in words if word in _ENGLISH_STOPWORDS)
+        # A word the source already spells in Latin is a real loanword, not a
+        # translation, so it never counts against the answer.
+        meaning_hits = sum(
+            1
+            for word in words
+            if word in _ENGLISH_MEANINGS and word not in source.casefold()
+        )
+        if stop_hits >= 2:
             flagged += 1
-    return checked >= 2 and flagged / checked >= 0.4
+        elif meaning_hits >= 2 or (
+            meaning_hits == 1 and len(words) <= 2
+        ):
+            flagged += 1
+    if not checked or not flagged:
+        return False
+    if checked <= 4:
+        return flagged >= 1
+    return flagged >= 2 and flagged / checked >= 0.15
 
 
 def _romanize_chunked(

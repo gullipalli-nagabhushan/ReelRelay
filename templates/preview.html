@@ -518,6 +518,24 @@
                     </span>
                 </div>
 
+                <div class="cover-shape-picker" id="imageSizePicker">
+                    <span class="cover-shape-label">
+                        <i class="bi bi-aspect-ratio"></i> Carousel size
+                    </span>
+                    <div class="segmented" role="radiogroup" aria-label="Carousel size">
+                        <input type="radio" name="imageSize" id="imageSizeCompact" value="compact">
+                        <label for="imageSizeCompact">Compact</label>
+                        <input type="radio" name="imageSize" id="imageSizeComfortable" value="comfortable" checked>
+                        <label for="imageSizeComfortable">Comfortable</label>
+                        <input type="radio" name="imageSize" id="imageSizeWide" value="wide">
+                        <label for="imageSizeWide">Wide</label>
+                    </div>
+                    <span class="cover-shape-hint">
+                        Slides follow each photo's real aspect ratio. Compact keeps the preview
+                        small; Wide gives the photo more room.
+                    </span>
+                </div>
+
                 <div id="imageCarousel" class="carousel slide image-carousel"
                      data-bs-ride="false" data-bs-interval="false">
                     {% if media.image_options|length > 1 %}
@@ -1331,6 +1349,33 @@
             });
         }
 
+        function applyCarouselSize() {
+            const carousel = document.getElementById('imageCarousel');
+            if (!carousel) return;
+            const selected = document.querySelector('input[name="imageSize"]:checked');
+            const size = selected ? selected.value : 'comfortable';
+            carousel.dataset.size = size;
+            try {
+                localStorage.setItem('reelrelay-carousel-size', size);
+            } catch (error) {
+                /* Private mode can refuse storage; the choice still applies now. */
+            }
+        }
+
+        function restoreCarouselSize() {
+            let saved = '';
+            try {
+                saved = localStorage.getItem('reelrelay-carousel-size') || '';
+            } catch (error) {
+                saved = '';
+            }
+            const input = document.getElementById(
+                'imageSize' + saved.charAt(0).toUpperCase() + saved.slice(1)
+            );
+            if (input) input.checked = true;
+            applyCarouselSize();
+        }
+
         function buildParams(button) {
             const params = new URLSearchParams();
             params.set('url', videoUrl);
@@ -1622,6 +1667,11 @@
             input.addEventListener('change', applyImageShape);
         });
         applyImageShape();
+
+        document.querySelectorAll('input[name="imageSize"]').forEach((input) => {
+            input.addEventListener('change', applyCarouselSize);
+        });
+        restoreCarouselSize();
 
         if (confirmStart) confirmStart.addEventListener('click', beginDownload);
         if (confirmCancel) confirmCancel.addEventListener('click', hideOverlay);

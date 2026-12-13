@@ -1371,6 +1371,19 @@ a:hover {
     background: var(--image-matte);
 }
 
+/* Three sizes, matching the Android "Image carousel size" setting. */
+.image-carousel[data-size="compact"] .carousel-item {
+    height: clamp(190px, 32vw, 340px);
+}
+
+.image-carousel[data-size="wide"] .carousel-item {
+    height: clamp(300px, 58vw, 640px);
+}
+
+.image-carousel[data-size="compact"] .image-frame {
+    max-width: 64%;
+}
+
 /* The frame takes the aspect ratio of the selected crop shape, so switching
    Auto/Landscape/Portrait/Square changes the visible photo like an editor's
    crop preview. Height stays fixed and the width follows the ratio. */

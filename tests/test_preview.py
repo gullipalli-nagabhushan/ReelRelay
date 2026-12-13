@@ -118,6 +118,11 @@ def test_preview_carousel_shows_side_arrows(
 
     assert "carousel-control-prev" in body
     assert "carousel-control-next" in body
+    # The web preview follows the Android "Image carousel size" setting.
+    assert 'id="imageSizePicker"' in body
+    assert 'name="imageSize"' in body
+    assert 'value="compact"' in body
+    assert 'value="wide"' in body
 
 
 def test_preview_tag_editor_lists_the_extra_fields(

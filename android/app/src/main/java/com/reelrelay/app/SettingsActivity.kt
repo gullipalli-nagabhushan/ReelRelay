@@ -231,6 +231,16 @@ class SettingsActivity : AppCompatActivity() {
             refreshCookies()
             toast(getString(R.string.settings_cookies_cleared))
         }
+        binding.clearInstagram.setOnClickListener {
+            CookieStore.clear(this, CookieStore.PLATFORM_INSTAGRAM)
+            refreshCookies()
+            toast(getString(R.string.settings_cookies_cleared_instagram))
+        }
+        binding.clearFacebook.setOnClickListener {
+            CookieStore.clear(this, CookieStore.PLATFORM_FACEBOOK)
+            refreshCookies()
+            toast(getString(R.string.settings_cookies_cleared_facebook))
+        }
     }
 
     private fun startLogin(platform: String) {
@@ -241,15 +251,25 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshCookies() {
+        val instagram = CookieStore.hasPlatform(this, CookieStore.PLATFORM_INSTAGRAM)
+        val facebook = CookieStore.hasPlatform(this, CookieStore.PLATFORM_FACEBOOK)
         val has = CookieStore.hasCookies(this)
-        // Each platform keeps its own jar, so a saved Instagram session does
-        // not hide the Facebook login.
-        binding.loginInstagram.isVisible =
-            !CookieStore.hasPlatform(this, CookieStore.PLATFORM_INSTAGRAM)
-        binding.loginFacebook.isVisible =
-            !CookieStore.hasPlatform(this, CookieStore.PLATFORM_FACEBOOK)
+        // Each platform keeps its own jar. A saved session switches that
+        // button to "Refresh", so signing in again never needs a clear-all.
+        binding.loginInstagram.text = getString(
+            if (instagram) R.string.settings_login_refresh_instagram
+            else R.string.settings_login_instagram
+        )
+        binding.loginFacebook.text = getString(
+            if (facebook) R.string.settings_login_refresh_facebook
+            else R.string.settings_login_facebook
+        )
+        binding.loginInstagram.isVisible = true
+        binding.loginFacebook.isVisible = true
+        binding.clearInstagram.isVisible = instagram
+        binding.clearFacebook.isVisible = facebook
         binding.sessionNote.isVisible = !has
-        binding.cookiesImport.isVisible = !has
+        binding.cookiesImport.isVisible = true
         binding.cookiesClear.isVisible = has
 
         if (has) {

@@ -68,6 +68,18 @@ object Lyrics {
         "why", "if", "then", "than", "love", "heart", "life", "come", "go",
         "don't", "can't", "won't", "isn't", "aren't",
     )
+    // Concrete English words a translation reaches for. One hit is only
+    // suspicious on a very short line; two or more mean the meaning was
+    // written instead of the sound.
+    private val ENGLISH_MEANINGS = setOf(
+        "book", "books", "love", "heart", "hearts", "flower", "flowers",
+        "soul", "dream", "dreams", "heaven", "angel", "angels", "destiny",
+        "forever", "together", "beautiful", "beauty", "memory", "memories",
+        "scent", "fragrance", "moonlight", "sunshine", "sunlight", "starlight",
+        "butterfly", "nightingale", "beloved", "darling", "sweetheart",
+        "lonely", "loneliness", "happiness", "sorrow", "tears", "rainbow",
+        "firefly", "mountain", "river", "garden", "village", "motherland",
+    )
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     enum class Source { DESCRIPTION, LRCLIB, NONE, ERROR }
@@ -455,14 +467,31 @@ object Lyrics {
         var checked = 0
         var flagged = 0
         for (index in original.indices) {
-            if (!hasNonLatin(original[index])) continue
+            val source = original[index]
+            if (!hasNonLatin(source)) continue
             checked += 1
             val words = Regex("[a-zA-Z']+").findAll(
                 output.getOrElse(index) { "" }.lowercase(Locale.ROOT)
-            ).map { it.value }
-            if (words.count { it in ENGLISH_STOPWORDS } >= 2) flagged += 1
+            ).map { it.value }.toList()
+            if (words.isEmpty()) continue
+            val stopHits = words.count { it in ENGLISH_STOPWORDS }
+            // A word the source already spells in Latin is a real loanword,
+            // not a translation, so it never counts against the answer.
+            val sourceText = source.lowercase(Locale.ROOT)
+            val meaningHits = words.count {
+                it in ENGLISH_MEANINGS && it !in sourceText
+            }
+            if (
+                stopHits >= 2 ||
+                meaningHits >= 2 ||
+                (meaningHits == 1 && words.size <= 2)
+            ) {
+                flagged += 1
+            }
         }
-        return checked >= 2 && flagged.toDouble() / checked >= 0.4
+        if (checked == 0 || flagged == 0) return false
+        if (checked <= 4) return true
+        return flagged >= 2 && flagged.toDouble() / checked >= 0.15
     }
 
     /**

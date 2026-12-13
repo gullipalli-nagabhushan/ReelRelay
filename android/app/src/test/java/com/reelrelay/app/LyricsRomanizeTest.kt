@@ -253,6 +253,33 @@ class LyricsRomanizeTest {
     }
 
     @Test
+    fun `a lone translated word is rejected`() {
+        val server = MockWebServer()
+        server.enqueue(
+            groqResponse(
+                listOf(
+                    "my book",
+                    "your book",
+                )
+            )
+        )
+        server.start()
+        try {
+            val text = "എന്റെ പുസ്തകം\nനിന്റെ പുസ്തകം"
+
+            val result = Lyrics.romanize(
+                "gsk-test",
+                text,
+                server.url("/chat").toString(),
+            )
+
+            assertEquals(text, result)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `an answer that keeps the tamil script is rejected`() {
         val server = MockWebServer()
         server.enqueue(

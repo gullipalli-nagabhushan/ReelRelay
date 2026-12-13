@@ -664,11 +664,12 @@ extraction, merging and audio conversion all run on the phone.
 - Instagram and Facebook frequently require a logged-in session for private
   Reels, carousels and Videos. Sign in on the **Settings** screen and the app
   captures the resulting cookies from an in-app WebView, keeping them in
-  private storage for both extraction and download. Once cookies are saved the
-  login buttons are replaced by a green **Cookies added** summary, so there is
-  nothing to sign into again; a fallback `cookies.txt` import stays on the
-  Settings screen. Failures caused by login requirements, rate limits or region
-  locks are explained in plain language instead of a raw yt-dlp traceback.
+  private storage for both extraction and download. Instagram and Facebook have
+  separate jars, so signing in to one never disturbs the other, and each gets
+  its own **Clear** button while a saved session turns its login button into
+  **Refresh**. A fallback `cookies.txt` import stays on the Settings screen.
+  Failures caused by login requirements, rate limits or region locks are
+  explained in plain language instead of a raw yt-dlp traceback.
 - A **Settings** screen mirrors the desktop environment as dropdowns: maximum
   video height, parallel downloads on/off, connections per file and the adaptive
   segment bounds. The optional Groq API key is encrypted with the Android
@@ -678,9 +679,11 @@ extraction, merging and audio conversion all run on the phone.
   then one video quality or audio profile is applied to every entry. Files
   download one at a time — extraction, muxing and audio conversion never run
   concurrently — and a failing entry is skipped and reported while the rest
-  continue. The first 100 videos of a playlist are queued. When **Save lyrics**
-  is on for an audio playlist, each entry gets its own `.lrc` lookup rather than
-  the playlist title's.
+  continue. The first 100 videos of a playlist are queued. Each queued entry
+  has a checkbox and a **Select all** switch, so a quality row downloads only
+  the ticked videos; Settings can tick the whole list by default. When **Save
+  lyrics** is on for an audio playlist, each entry gets its own `.lrc` lookup
+  rather than the playlist title's.
 - The extras card follows the selected tab: **Save lyrics** appears under
   **Audio** and creates a `.lrc`, while **Save subtitles** appears under
   **Video** and offers the available manual and auto-generated languages plus an
@@ -707,7 +710,10 @@ extraction, merging and audio conversion all run on the phone.
   honest, the app reads the real image header with a ranged request when a
   thumbnail's metadata differs from the bytes the CDN serves. A horizontal
   preview strip with side arrows appears for carousels, and every download
-  opens a filename dialog prefilled with the media title.
+  opens a filename dialog prefilled with the media title. Slides and row
+  thumbnails follow each photo's real aspect ratio, and Settings offers
+  **Compact**, **Comfortable** and **Wide** carousel sizes; the web Images tab
+  has the same three choices.
 - High-resolution tracks are fetched over parallel `Range` connections, the same
   trick the desktop app uses, then remuxed on the phone by the bundled ffmpeg.
   Segments are sized from the file size — about four per connection, clamped

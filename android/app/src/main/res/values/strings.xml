@@ -98,6 +98,12 @@
     <string name="settings_session_note">Sign in once. After cookies are saved, private posts, Reels and carousels use your session automatically.</string>
     <string name="settings_login_instagram">Log in to Instagram</string>
     <string name="settings_login_facebook">Log in to Facebook</string>
+    <string name="settings_login_refresh_instagram">Refresh Instagram login</string>
+    <string name="settings_login_refresh_facebook">Refresh Facebook login</string>
+    <string name="settings_cookies_clear_instagram">Clear Instagram</string>
+    <string name="settings_cookies_clear_facebook">Clear Facebook</string>
+    <string name="settings_cookies_cleared_instagram">Instagram session cleared.</string>
+    <string name="settings_cookies_cleared_facebook">Facebook session cleared.</string>
     <string name="settings_cookies_none">No cookie session saved yet.</string>
     <string name="settings_cookies_added">Cookies added — %1$s</string>
     <string name="settings_cookies_added_plain">Cookies added — private posts can use your session.</string>

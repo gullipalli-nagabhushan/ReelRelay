@@ -213,11 +213,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Android image previews are sized from the real photo aspect ratio and the
   phone's screen width. Carousel slides and row thumbnails follow each photo's
   own shape (or the selected crop), and a new **Image carousel size** setting
-  offers compact, comfortable and wide slides.
+  offers compact, comfortable and wide slides. The web Images tab has the same
+  three sizes and remembers the last choice in the browser.
 - Instagram and Facebook sessions are stored in separate cookie jars. Signing
   in to Instagram no longer touches the Facebook jar, each platform's login is
   shown until that platform has a session, and a download only receives the jar
-  for its own site. A legacy mixed `cookies.txt` is split on first use.
+  for its own site. A legacy mixed `cookies.txt` is split on first use. Each
+  platform also has its own **Clear** button, and a saved session turns its
+  login button into **Refresh** instead of hiding it.
 - The Android home screen and Settings show a small green LED beside the AI
   options when a Groq key is saved, and a grey one when it is missing.
 - Android Settings changes now apply without restarting. Returning to the home
@@ -322,7 +325,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Groq lyric romanization now spells words instead of translating them. The
   prompt gives explicit word-level examples (`പുസ്തകം` → `pusthakam`, never
   "book"; `காதல்` → `kaadhal`, never "love") and tells the model that only the
-  spelling may change, on both the web app and Android.
+  spelling may change, on both the web app and Android. A concrete meaning word
+  that fills a short line is now rejected too, so a one-word translation can no
+  longer slip past the function-word check.
 
 ## [3.0.0] - 2026-11-17
 
