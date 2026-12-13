@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -306,20 +307,15 @@ class SettingsActivity : AppCompatActivity() {
         binding.cookiesImport.setOnClickListener {
             openCookies.launch(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"))
         }
-        binding.cookiesClear.setOnClickListener {
-            CookieStore.clearAll(this)
-            refreshCookies()
-            toast(getString(R.string.settings_cookies_cleared))
-        }
         binding.clearInstagram.setOnClickListener {
             CookieStore.clear(this, CookieStore.PLATFORM_INSTAGRAM)
             refreshCookies()
-            toast(getString(R.string.settings_cookies_cleared_instagram))
+            toast(getString(R.string.settings_signed_out_instagram))
         }
         binding.clearFacebook.setOnClickListener {
             CookieStore.clear(this, CookieStore.PLATFORM_FACEBOOK)
             refreshCookies()
-            toast(getString(R.string.settings_cookies_cleared_facebook))
+            toast(getString(R.string.settings_signed_out_facebook))
         }
     }
 
@@ -333,36 +329,29 @@ class SettingsActivity : AppCompatActivity() {
     private fun refreshCookies() {
         val instagram = CookieStore.hasPlatform(this, CookieStore.PLATFORM_INSTAGRAM)
         val facebook = CookieStore.hasPlatform(this, CookieStore.PLATFORM_FACEBOOK)
-        val has = CookieStore.hasCookies(this)
         // Each platform keeps its own jar. A saved session switches that
-        // button to "Refresh", so signing in again never needs a clear-all.
+        // button to "Refresh" and reveals a sign-out action for that site only.
         binding.loginInstagram.text = getString(
-            if (instagram) R.string.settings_login_refresh_instagram
-            else R.string.settings_login_instagram
+            if (instagram) R.string.settings_login_refresh else R.string.settings_login
         )
         binding.loginFacebook.text = getString(
-            if (facebook) R.string.settings_login_refresh_facebook
-            else R.string.settings_login_facebook
+            if (facebook) R.string.settings_login_refresh else R.string.settings_login
         )
-        binding.loginInstagram.isVisible = true
-        binding.loginFacebook.isVisible = true
         binding.clearInstagram.isVisible = instagram
         binding.clearFacebook.isVisible = facebook
         binding.cookiesImport.isVisible = true
-        binding.cookiesClear.isVisible = has
+        showSessionStatus(binding.instagramStatus, instagram)
+        showSessionStatus(binding.facebookStatus, facebook)
+    }
 
-        if (has) {
-            val summary = CookieStore.summary(this)
-            binding.cookiesStatus.text = if (summary.isBlank()) {
-                getString(R.string.settings_cookies_added_plain)
-            } else {
-                getString(R.string.settings_cookies_added, summary)
-            }
-            binding.cookiesStatus.setTextColor(ContextCompat.getColor(this, R.color.rr_green))
-        } else {
-            binding.cookiesStatus.text = getString(R.string.settings_cookies_none)
-            binding.cookiesStatus.setTextColor(ContextCompat.getColor(this, R.color.rr_text_soft))
-        }
+    private fun showSessionStatus(view: TextView, signedIn: Boolean) {
+        view.text = getString(
+            if (signedIn) R.string.settings_session_signed_in
+            else R.string.settings_session_signed_out
+        )
+        view.setTextColor(
+            ContextCompat.getColor(this, if (signedIn) R.color.rr_green else R.color.rr_muted)
+        )
     }
 
     private fun importCookies(uri: Uri) {

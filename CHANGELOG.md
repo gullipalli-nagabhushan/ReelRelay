@@ -251,6 +251,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - Android loses the verbose helper paragraphs on the home and Settings screens;
   the status dock and the controls now carry the guidance instead.
+- The Android sign-in screen now has a large platform title, a visible **Close**
+  action and a full-width **Save login** button in a bottom bar, with one short
+  hint. The small **Save cookies** button in the title row and the paragraph of
+  instructions are gone.
+- Android **Sessions** settings is now a compact list: Instagram and Facebook
+  each show **Signed in** or **Not signed in** with a single **Log in** or
+  **Refresh** button and a **Sign out** action for that site, followed by one
+  **Import cookies.txt** link. The duplicated cookie summary and the separate
+  clear-all row were removed.
 - Android download screen now mirrors the web page with **Video**, **Audio** and
   **Images** tabs, a download button on every row, option counts, disabled empty
   tabs and a green **Downloaded** badge on completed rows. The home screen no
