@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.12.6 · **Status:** actively maintained · **License:** MIT
+**Version:** 3.13.0 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -53,11 +53,13 @@ user.
 | Audio formats | Original stream, MP3 320/192, FLAC, M4A (AAC 256), WAV |
 | Metadata | Title, artist, album, composer, genre, year and track, editable before download |
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
-| Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar beside audio downloads. A saved `.lrc` spells non-Latin lyrics phonetically in English letters without translating them |
+| Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar beside audio downloads. A saved `.lrc` spells non-Latin lyrics phonetically in English letters without translating them, and the Android save reports a plain result for no lyrics, a missing or rejected key, a busy service or an offline connection |
 | Subtitles | Manual and auto-generated captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads |
 | Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
-| Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and MediaStore downloads |
+| Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and a user-chosen save folder (MediaStore by default) |
+| Android status dock | An always-visible bottom panel shows download progress and short, fixed guidance that follows the current state; tap it for one more line of help. No network or AI call is involved |
+| Honest status lights | The home dot is green only after yt-dlp and ffmpeg really start. The Groq dot is green only after a lightweight models request proves the saved key can make requests, with separate states for a rejected key, a busy service and no connection |
 | Zero storage | Relay or ffmpeg pipe; no media cache or downloads folder. Sidecars exist only in the browser's own downloads. Opt-in AI lyrics briefly use a temp sample that is deleted immediately. |
 | Fast high-res | Parallel-range accelerator feeds ffmpeg over up to 12 connections, staying in memory |
 | Resilient relay | Resumes truncated CDN connections with HTTP `Range` requests (bounded retries) |

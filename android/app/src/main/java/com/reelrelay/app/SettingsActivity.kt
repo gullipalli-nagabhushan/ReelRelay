@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Toast
@@ -60,10 +61,31 @@ class SettingsActivity : AppCompatActivity() {
         )
     }
     private var suppressAppearance = false
+    private var groqToken = 0
 
     private val openCookies =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) importCookies(uri)
+        }
+
+    private val chooseDownloadsFolder =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val granted = runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }.isSuccess
+            if (!granted) {
+                toast(getString(R.string.settings_downloads_folder_failed))
+                return@registerForActivityResult
+            }
+            val label = folderName(uri)
+            SettingsStore.saveDownloadsTree(this, uri, label)
+            updateDownloadsFolder()
+            toast(getString(R.string.settings_downloads_folder_chosen, label))
         }
 
     private val login =
@@ -87,6 +109,7 @@ class SettingsActivity : AppCompatActivity() {
         settings = SettingsStore.load(this)
         bindDropdowns()
         bindAppearance()
+        bindDownloadsFolder()
         bindGroq()
         bindSession()
 
@@ -173,6 +196,44 @@ class SettingsActivity : AppCompatActivity() {
         if (input.text?.toString() != label) input.setText(label, false)
     }
 
+    /** Let the user pick a real folder with the system picker. */
+    private fun bindDownloadsFolder() {
+        updateDownloadsFolder()
+        binding.downloadsFolderButton.setOnClickListener {
+            chooseDownloadsFolder.launch(null)
+        }
+        binding.downloadsFolderReset.setOnClickListener {
+            SettingsStore.clearDownloadsTree(this)
+            updateDownloadsFolder()
+            toast(getString(R.string.settings_downloads_folder_reset_done))
+        }
+    }
+
+    private fun updateDownloadsFolder() {
+        binding.downloadsFolderValue.text =
+            SettingsStore.downloadsLabel(this)
+                ?: getString(R.string.settings_downloads_folder_default)
+    }
+
+    private fun folderName(uri: Uri): String {
+        val docId = DocumentsContract.getTreeDocumentId(uri)
+        val document = DocumentsContract.buildDocumentUriUsingTree(uri, docId)
+        val name = runCatching {
+            contentResolver.query(
+                document,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return name?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: getString(R.string.settings_downloads_folder_default)
+    }
+
     private fun bindGroq() {
         val saved = SettingsStore.groqKey(this)
         if (!saved.isNullOrBlank()) {
@@ -193,26 +254,45 @@ class SettingsActivity : AppCompatActivity() {
             binding.groqInput.setText("")
             showGroqStatus(getString(R.string.settings_groq_cleared))
         }
+        validateGroq()
     }
 
     private fun showGroqStatus(message: String) {
         binding.groqStatus.text = message
         binding.groqStatus.isVisible = message.isNotBlank()
-        updateGroqLed()
+        validateGroq()
     }
 
-    /** Small green LED beside the Groq heading, like the home screen's. */
-    private fun updateGroqLed() {
-        val ready = !SettingsStore.groqKey(this).isNullOrBlank()
-        binding.groqLed.backgroundTintList = ColorStateList.valueOf(
-            ContextCompat.getColor(this, if (ready) R.color.rr_green else R.color.rr_idle)
+    /**
+     * Green only after a real models request succeeds. A key that merely
+     * exists in Settings must never look ready.
+     */
+    private fun validateGroq() {
+        val token = ++groqToken
+        val key = SettingsStore.groqKey(this)
+        updateGroqLed(
+            if (key.isNullOrBlank()) Lyrics.KeyStatus.MISSING else Lyrics.KeyStatus.CHECKING
         )
-        binding.groqLedText.text = getString(
-            if (ready) R.string.ai_status_ready else R.string.ai_status_missing
-        )
-        binding.groqLedText.setTextColor(
-            ContextCompat.getColor(this, if (ready) R.color.rr_green else R.color.rr_muted)
-        )
+        if (key.isNullOrBlank()) return
+        lifecycleScope.launch {
+            val status = withContext(Dispatchers.IO) { Lyrics.validateKey(key) }
+            if (token == groqToken) updateGroqLed(status)
+        }
+    }
+
+    private fun updateGroqLed(status: Lyrics.KeyStatus) {
+        val (label, color) = when (status) {
+            Lyrics.KeyStatus.READY -> R.string.ai_status_ready to R.color.rr_green
+            Lyrics.KeyStatus.MISSING -> R.string.ai_status_missing to R.color.rr_idle
+            Lyrics.KeyStatus.CHECKING -> R.string.ai_status_checking to R.color.rr_idle
+            Lyrics.KeyStatus.INVALID -> R.string.ai_status_invalid to R.color.rr_rose
+            Lyrics.KeyStatus.RATE_LIMIT -> R.string.ai_status_busy to R.color.rr_amber
+            Lyrics.KeyStatus.NETWORK -> R.string.ai_status_offline to R.color.rr_amber
+        }
+        binding.groqLed.backgroundTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(this, color))
+        binding.groqLedText.text = getString(label)
+        binding.groqLedText.setTextColor(ContextCompat.getColor(this, color))
     }
 
     private fun bindSession() {
@@ -268,7 +348,6 @@ class SettingsActivity : AppCompatActivity() {
         binding.loginFacebook.isVisible = true
         binding.clearInstagram.isVisible = instagram
         binding.clearFacebook.isVisible = facebook
-        binding.sessionNote.isVisible = !has
         binding.cookiesImport.isVisible = true
         binding.cookiesClear.isVisible = has
 

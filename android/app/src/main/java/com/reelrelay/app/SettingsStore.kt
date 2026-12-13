@@ -1,6 +1,7 @@
 package com.reelrelay.app
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -59,6 +60,8 @@ object SettingsStore {
     private const val KEY_SEGMENT_MAX = "segment-max-mb"
     private const val KEY_CAROUSEL = "carousel-width"
     private const val KEY_PLAYLIST_ALL = "playlist-select-all"
+    private const val KEY_DOWNLOADS_TREE = "downloads-tree"
+    private const val KEY_DOWNLOADS_LABEL = "downloads-label"
     private const val SECRET_PREFS = "reelrelay-secrets"
     private const val KEY_GROQ = "groq-key"
 
@@ -99,6 +102,31 @@ object SettingsStore {
     }
 
     fun hasGroqKey(context: Context): Boolean = !groqKey(context).isNullOrBlank()
+
+    /** Folder chosen with the system picker, or `null` for Downloads/ReelRelay. */
+    fun downloadsTree(context: Context): Uri? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_DOWNLOADS_TREE, null)
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+    fun downloadsLabel(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_DOWNLOADS_LABEL, null)
+            ?.takeIf { it.isNotBlank() }
+
+    fun saveDownloadsTree(context: Context, uri: Uri, label: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putString(KEY_DOWNLOADS_TREE, uri.toString())
+            putString(KEY_DOWNLOADS_LABEL, label)
+        }
+    }
+
+    fun clearDownloadsTree(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            remove(KEY_DOWNLOADS_TREE)
+            remove(KEY_DOWNLOADS_LABEL)
+        }
+    }
 }
 
 /**

@@ -50,6 +50,8 @@ data class MainUiState(
     val subtitleFormat: String = "srt",
     /** URLs of playlist entries the next batch should download. */
     val playlistSelection: Set<String> = emptySet(),
+    /** Result of the real Groq key check that drives the status LED. */
+    val groqStatus: Lyrics.KeyStatus = Lyrics.KeyStatus.CHECKING,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -63,6 +65,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var downloadJob: Job? = null
     private var currentProcessId: String? = null
+    private var groqJob: Job? = null
 
     /** Raw extraction kept so a Settings change can rebuild the rows at once. */
     private var rawInfo: MediaInfo? = null
@@ -80,6 +83,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     },
                 )
             }
+        }
+        checkGroq()
+    }
+
+    /**
+     * Probe the saved Groq key with a tiny models request. The LED stays grey
+     * until that request really succeeds, so an expired key never looks ready.
+     */
+    fun checkGroq(force: Boolean = false) {
+        if (!force && groqJob?.isActive == true) return
+        val key = runCatching { SettingsStore.groqKey(app) }.getOrNull()
+        _state.update {
+            it.copy(
+                groqStatus = if (key.isNullOrBlank()) {
+                    Lyrics.KeyStatus.MISSING
+                } else {
+                    Lyrics.KeyStatus.CHECKING
+                },
+            )
+        }
+        if (key.isNullOrBlank()) {
+            groqJob?.cancel()
+            return
+        }
+        groqJob = viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) { Lyrics.validateKey(key) }
+            _state.update { it.copy(groqStatus = status) }
         }
     }
 
@@ -288,6 +318,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * link again. Appearance settings are read by the activity on resume.
      */
     fun refreshSettings() {
+        checkGroq()
         val settings = SettingsStore.load(app)
         val current = _state.value
         val info = current.info ?: return
@@ -486,13 +517,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 produced = file
+                val folder = MediaPublisher.folderLabel(app)
                 _state.update {
                     it.copy(
                         progress = 99,
                         // The final copy into MediaStore has no byte-level
                         // progress; animate the bar instead of freezing at 99%.
                         indeterminate = true,
-                        status = "Saving to Downloads/ReelRelay…",
+                        status = "Saving to $folder…",
                     )
                 }
                 val uri = withContext(Dispatchers.IO) { MediaPublisher.publish(app, file) }
@@ -503,7 +535,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         progress = 100,
                         indeterminate = false,
                         status = if (uri != null) {
-                            "Downloaded · ${location ?: "Downloads/ReelRelay"}"
+                            "Downloaded · ${location ?: folder}"
                         } else {
                             "The image could not be saved."
                         },
@@ -533,6 +565,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (currentProcessId == processId) currentProcessId = null
             }
         }
+    }
+
+    private fun playlistLyricsMessage(outcomes: List<LyricsOutcome>): String? {
+        if (outcomes.isEmpty()) return null
+        val clean = outcomes.count {
+            it == LyricsOutcome.SAVED_TIMED || it == LyricsOutcome.SAVED_PLAIN
+        }
+        val missing = outcomes.count { it == LyricsOutcome.NONE }
+        val problems = outcomes.count {
+            it != LyricsOutcome.NOT_REQUESTED &&
+                it != LyricsOutcome.SAVED_TIMED &&
+                it != LyricsOutcome.SAVED_PLAIN &&
+                it != LyricsOutcome.NONE
+        }
+        if (clean == 0 && missing == 0 && problems == 0) return null
+        val parts = mutableListOf<String>()
+        if (clean > 0) parts += "$clean saved"
+        if (missing > 0) parts += "$missing not found"
+        if (problems > 0) parts += "$problems need attention"
+        return "Lyrics: " + parts.joinToString(", ") + "."
+    }
+
+    /** Plain-language result of the optional lyric save. */
+    private fun lyricsMessage(outcome: LyricsOutcome): String? = when (outcome) {
+        LyricsOutcome.NOT_REQUESTED -> null
+        LyricsOutcome.SAVED_TIMED -> "Lyrics saved with timings."
+        LyricsOutcome.SAVED_PLAIN -> "Lyrics saved."
+        LyricsOutcome.NONE -> "No lyrics found for this song."
+        LyricsOutcome.LOOKUP_FAILED -> "Lyrics could not be looked up."
+        LyricsOutcome.SAVE_FAILED -> "Lyrics were found but could not be saved."
+        LyricsOutcome.NO_KEY -> "Lyrics saved, but timings need a Groq key."
+        LyricsOutcome.KEY_REJECTED -> "Lyrics saved, but the Groq key was rejected."
+        LyricsOutcome.RATE_LIMITED -> "Lyrics saved, but Groq is busy. Try again later."
+        LyricsOutcome.NETWORK -> "Lyrics saved, but Groq could not be reached."
+        LyricsOutcome.TIMING_FAILED -> "Lyrics saved, but timings could not be added."
     }
 
     /**
@@ -623,12 +690,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val file = result.media
             produced = file
+            val folder = MediaPublisher.folderLabel(app)
             _state.update {
                 it.copy(
                     progress = 99,
                     // MediaStore's copy is opaque; animate instead of freezing.
                     indeterminate = true,
-                    status = "Saving to Downloads/ReelRelay…",
+                    status = "Saving to $folder…",
                 )
             }
             val uri = withContext(Dispatchers.IO) { MediaPublisher.publish(app, file) }
@@ -636,6 +704,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 result.sidecars.count { sidecar -> MediaPublisher.publish(app, sidecar) != null }
             }
             val location = uri?.let { MediaPublisher.locationOf(app, it) }
+            val lyricsNote = lyricsMessage(result.lyrics)
             _state.update {
                 it.copy(
                     downloading = false,
@@ -643,8 +712,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     indeterminate = false,
                     status = if (uri != null) {
                         buildString {
-                            append("Downloaded · ${location ?: "Downloads/ReelRelay"}")
+                            append("Downloaded · ${location ?: folder}")
                             if (companions > 0) append(" · +$companions companion file(s)")
+                            if (lyricsNote != null) append(" · $lyricsNote")
                         }
                     } else {
                         "The file could not be saved."
@@ -700,6 +770,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var overall = 0
         var companions = 0
         val failed = mutableListOf<String>()
+        val lyricsOutcomes = mutableListOf<LyricsOutcome>()
 
         for ((index, entry) in selectedEntries.withIndex()) {
             currentCoroutineContext().ensureActive()
@@ -757,11 +828,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val file = result.media
                 produced = file
+                lyricsOutcomes += result.lyrics
                 _state.update {
                     it.copy(
                         progress = overall,
                         indeterminate = true,
-                        status = "Saving $position/$total to Downloads/ReelRelay…",
+                        status = "Saving $position/$total to ${MediaPublisher.folderLabel(app)}…",
                     )
                 }
                 val uri = withContext(Dispatchers.IO) { MediaPublisher.publish(app, file) }
@@ -782,9 +854,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val audioOnly = choice.extractAudioFormat != null ||
             (choice.video == null && choice.mergeTo == null && choice.height == 0)
         val kind = if (audioOnly) "audio files" else "files"
+        val folder = MediaPublisher.folderLabel(app)
+        val lyricsSummary = playlistLyricsMessage(lyricsOutcomes)
         val message = buildString {
-            append("Downloaded $saved of $total $kind to Downloads/ReelRelay")
+            append("Downloaded $saved of $total $kind to $folder")
             if (companions > 0) append(" · +$companions companion file(s)")
+            if (lyricsSummary != null) append(" · $lyricsSummary")
             if (failed.isNotEmpty()) {
                 append(". Skipped ")
                 append(failed.take(3).joinToString(", "))

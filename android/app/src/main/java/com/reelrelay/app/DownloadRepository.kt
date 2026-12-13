@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -33,10 +34,26 @@ data class DownloadExtras(
     val subtitleHeaders: Map<String, String> = emptyMap(),
 )
 
+/** How the optional lyrics lookup ended, for a clear message after a save. */
+enum class LyricsOutcome {
+    NOT_REQUESTED,
+    SAVED_TIMED,
+    SAVED_PLAIN,
+    NONE,
+    LOOKUP_FAILED,
+    SAVE_FAILED,
+    NO_KEY,
+    KEY_REJECTED,
+    RATE_LIMITED,
+    NETWORK,
+    TIMING_FAILED,
+}
+
 /** Finished media plus any `.lrc`/subtitle files produced beside it. */
 data class DownloadResult(
     val media: File,
     val sidecars: List<File> = emptyList(),
+    val lyrics: LyricsOutcome = LyricsOutcome.NOT_REQUESTED,
 )
 
 /**
@@ -76,6 +93,7 @@ class DownloadRepository(private val context: Context) {
         // singing along; embedded tags keep the original script.
         var sidecarLyrics = ""
         var lyricsResult: Lyrics.Result? = null
+        var lyricsOutcome = LyricsOutcome.NOT_REQUESTED
         val effectiveMeta = if (meta != null && extras.saveLyrics) {
             progress.report(0f, 0L, "Looking up lyrics…")
             val result = runCatching {
@@ -86,14 +104,27 @@ class DownloadRepository(private val context: Context) {
                     meta.durationSeconds,
                     meta.description,
                 )
-            }.getOrDefault(Lyrics.Result(Lyrics.Source.ERROR))
+            }.getOrNull()
             lyricsResult = result
-            val sidecarSource = result.synced.ifBlank { result.plain }
+            lyricsOutcome = when {
+                result == null -> LyricsOutcome.LOOKUP_FAILED
+                !result.available -> if (result.source == Lyrics.Source.ERROR) {
+                    LyricsOutcome.LOOKUP_FAILED
+                } else {
+                    LyricsOutcome.NONE
+                }
+                else -> LyricsOutcome.SAVED_PLAIN
+            }
+            val sidecarSource = result?.synced.orEmpty().ifBlank { result?.plain.orEmpty() }
             sidecarLyrics = romanizedSidecar(sidecarSource)
-            meta.copy(
-                lyrics = result.plain,
-                syncedLyrics = result.synced,
-            )
+            if (result == null) {
+                meta
+            } else {
+                meta.copy(
+                    lyrics = result.plain,
+                    syncedLyrics = result.synced,
+                )
+            }
         } else {
             meta
         }
@@ -156,14 +187,38 @@ class DownloadRepository(private val context: Context) {
                     durationSeconds = meta.durationSeconds,
                 )
             } else {
-                ""
+                Lyrics.TimingOutcome(status = Lyrics.TimingStatus.NO_KEY)
             }
-            if (timed.isNotBlank()) sidecarLyrics = romanizedSidecar(timed)
+            if (timed.lrc.isNotBlank()) sidecarLyrics = romanizedSidecar(timed.lrc)
+            lyricsOutcome = when {
+                lyricsResult == null || !lyricsResult!!.available -> lyricsOutcome
+                lyricsResult?.synced.orEmpty().isNotBlank() -> LyricsOutcome.SAVED_TIMED
+                timed.status == Lyrics.TimingStatus.SAVED -> LyricsOutcome.SAVED_TIMED
+                timed.status == Lyrics.TimingStatus.NO_KEY -> LyricsOutcome.NO_KEY
+                timed.status == Lyrics.TimingStatus.KEY_REJECTED -> LyricsOutcome.KEY_REJECTED
+                timed.status == Lyrics.TimingStatus.RATE_LIMITED -> LyricsOutcome.RATE_LIMITED
+                timed.status == Lyrics.TimingStatus.NETWORK -> LyricsOutcome.NETWORK
+                else -> LyricsOutcome.TIMING_FAILED
+            }
             val sidecars = writeSidecars(
                 media, effectiveMeta, extras, progress, sidecarLyrics
             )
+            if (extras.saveLyrics && sidecars.none { it.extension == "lrc" }) {
+                if (lyricsOutcome == LyricsOutcome.SAVED_TIMED ||
+                    lyricsOutcome == LyricsOutcome.SAVED_PLAIN ||
+                    lyricsOutcome == LyricsOutcome.NO_KEY ||
+                    lyricsOutcome == LyricsOutcome.KEY_REJECTED ||
+                    lyricsOutcome == LyricsOutcome.RATE_LIMITED ||
+                    lyricsOutcome == LyricsOutcome.NETWORK ||
+                    lyricsOutcome == LyricsOutcome.TIMING_FAILED
+                ) {
+                    // A readable lyrics source existed but the sidecar did not
+                    // land on disk. Say that instead of claiming success.
+                    lyricsOutcome = LyricsOutcome.SAVE_FAILED
+                }
+            }
             progress.report(99f, 0L, "Finishing ${media.name}…")
-            DownloadResult(media, sidecars)
+            DownloadResult(media, sidecars, lyricsOutcome)
         } catch (t: Throwable) {
             workDir.deleteRecursively()
             throw t
@@ -206,32 +261,34 @@ class DownloadRepository(private val context: Context) {
         progress: ProgressSink,
         plain: String,
         durationSeconds: Int,
-    ): String {
+    ): Lyrics.TimingOutcome {
         val key = runCatching { SettingsStore.groqKey(context) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: return ""
+            ?: return Lyrics.TimingOutcome(status = Lyrics.TimingStatus.NO_KEY)
         val sample = File(workDir, "lyrics-sample.mp3")
         return runCatching {
             progress.report(98f, 0L, "Adding lyric timings…")
             try {
                 FfmpegRunner.extractAudioSample(context, media, sample)
-                val timed = Lyrics.transcribeToLrc(
+                val outcome = Lyrics.transcribeForSidecar(
                     key,
                     sample,
                     preferredText = plain,
                     durationSeconds = durationSeconds,
                 )
-                if (timed.isBlank()) {
-                    Log.i(TAG, "Groq transcription produced no timed lyrics")
+                if (outcome.lrc.isBlank()) {
+                    Log.i(TAG, "Groq transcription produced no timed lyrics: ${outcome.status}")
                 } else {
                     Log.i(TAG, "Groq added timings to the .lrc lyrics")
                 }
-                timed
+                outcome
             } finally {
                 sample.delete()
             }
-        }.getOrDefault("")
+        }.getOrElse {
+            Lyrics.TimingOutcome(status = Lyrics.TimingStatus.FAILED)
+        }
     }
 
     /**
@@ -629,11 +686,57 @@ object MediaPublisher {
     private const val COPY_BUFFER_BYTES = 1024 * 1024
 
     fun publish(context: Context, file: File): Uri? {
+        val tree = SettingsStore.downloadsTree(context)
+        if (tree != null) {
+            val saved = runCatching { publishToTree(context, tree, file) }.getOrNull()
+            if (saved != null) return saved
+            Log.i(TAG, "The chosen folder is unavailable; using Downloads/ReelRelay")
+        }
         val mime = mimeType(file)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             publishModern(context, file, mime)
         } else {
             publishLegacy(context, file, mime)
+        }
+    }
+
+    /** Plain-language name of the folder downloads currently go to. */
+    fun folderLabel(context: Context): String =
+        SettingsStore.downloadsLabel(context) ?: "Downloads/ReelRelay"
+
+    /**
+     * Writes into a folder the user picked with the system picker. The
+     * persistable permission survives restarts, so no storage permission is
+     * needed on modern Android.
+     */
+    private fun publishToTree(context: Context, tree: Uri, file: File): Uri? {
+        val resolver = context.contentResolver
+        val docId = DocumentsContract.getTreeDocumentId(tree)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+        val mime = mimeType(file)
+        var uri = DocumentsContract.createDocument(resolver, parent, mime, file.name)
+        if (uri == null) {
+            val stem = file.name.substringBeforeLast('.', file.name)
+            val suffix = file.name.substringAfterLast('.', "")
+            for (index in 1..50) {
+                val candidate =
+                    if (suffix.isEmpty()) "$stem ($index)" else "$stem ($index).$suffix"
+                uri = DocumentsContract.createDocument(resolver, parent, mime, candidate)
+                if (uri != null) break
+            }
+        }
+        if (uri == null) return null
+        return try {
+            val output = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Could not open the chosen folder.")
+            output.use { stream ->
+                file.inputStream().use { input -> input.copyTo(stream, COPY_BUFFER_BYTES) }
+            }
+            Log.i(TAG, "Saved ${file.name} in ${folderLabel(context)}")
+            uri
+        } catch (t: Throwable) {
+            resolver.delete(uri, null, null)
+            throw t
         }
     }
 
@@ -684,7 +787,7 @@ object MediaPublisher {
             MediaStore.MediaColumns.RELATIVE_PATH,
             MediaStore.MediaColumns.DISPLAY_NAME,
         )
-        return runCatching {
+        val mediaPath = runCatching {
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use null
                 val path = cursor.getString(0).orEmpty()
@@ -696,6 +799,21 @@ object MediaPublisher {
                 }
             }
         }.getOrNull()
+        if (mediaPath != null) return mediaPath
+        // A file created in a SAF folder is not indexed by MediaStore. Report
+        // the chosen folder plus the document name instead.
+        val chosenName = runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return chosenName?.let { "${folderLabel(context)}/$it" }
     }
 
     @Suppress("DEPRECATION")

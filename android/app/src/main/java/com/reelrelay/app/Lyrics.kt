@@ -30,6 +30,7 @@ object Lyrics {
     private const val SEARCH_URL = "https://lrclib.net/api/search"
     private const val GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
     private const val GROQ_AUDIO_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+    private const val GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
     private const val GROQ_TEXT_MODEL = "openai/gpt-oss-20b"
     private const val GROQ_WHISPER_MODEL = "whisper-large-v3"
     // gpt-oss is a reasoning model: reasoning tokens count against the
@@ -83,6 +84,64 @@ object Lyrics {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     enum class Source { DESCRIPTION, LRCLIB, NONE, ERROR }
+
+    /**
+     * Outcome of the lightweight key check. The UI only shows green for
+     * [READY], and only after a real request has succeeded.
+     */
+    enum class KeyStatus { MISSING, CHECKING, READY, INVALID, RATE_LIMIT, NETWORK }
+
+    /** Outcome of the optional Whisper timing pass. */
+    enum class TimingStatus {
+        SAVED,
+        NO_KEY,
+        KEY_REJECTED,
+        RATE_LIMITED,
+        NETWORK,
+        EMPTY,
+        FAILED,
+    }
+
+    data class TimingOutcome(
+        val lrc: String = "",
+        val status: TimingStatus,
+    )
+
+    /**
+     * Checks a saved key with a tiny models request. This proves the key can
+     * actually make requests instead of merely existing on disk.
+     */
+    fun validateKey(
+        key: String?,
+        endpoint: String = GROQ_MODELS_URL,
+    ): KeyStatus {
+        if (key.isNullOrBlank()) return KeyStatus.MISSING
+        val client = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+        return try {
+            val request = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $key")
+                .header("Accept", "application/json")
+                .header("User-Agent", "ReelRelay/Android")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                when {
+                    response.isSuccessful -> KeyStatus.READY
+                    response.code == 401 || response.code == 403 -> KeyStatus.INVALID
+                    response.code == 429 -> KeyStatus.RATE_LIMIT
+                    response.code >= 500 -> KeyStatus.NETWORK
+                    else -> KeyStatus.INVALID
+                }
+            }
+        } catch (_: Exception) {
+            KeyStatus.NETWORK
+        }
+    }
 
     data class Result(
         val source: Source,
@@ -622,8 +681,29 @@ object Lyrics {
         endpoint: String = GROQ_AUDIO_URL,
         preferredText: String = "",
         durationSeconds: Int = 0,
-    ): String {
-        if (key.isBlank() || !audio.isFile || audio.length() == 0L) return ""
+    ): String = transcribeForSidecar(
+        key,
+        audio,
+        endpoint,
+        preferredText,
+        durationSeconds,
+    ).lrc
+
+    /**
+     * Same transcription with a plain-language outcome so the download can say
+     * exactly why a timed `.lrc` was not produced.
+     */
+    internal fun transcribeForSidecar(
+        key: String,
+        audio: File,
+        endpoint: String = GROQ_AUDIO_URL,
+        preferredText: String = "",
+        durationSeconds: Int = 0,
+    ): TimingOutcome {
+        if (key.isBlank()) return TimingOutcome(status = TimingStatus.NO_KEY)
+        if (!audio.isFile || audio.length() == 0L) {
+            return TimingOutcome(status = TimingStatus.FAILED)
+        }
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
@@ -648,9 +728,17 @@ object Lyrics {
             runCatching { Thread.sleep(1_500L) }
             reply = groqAudioRequest(client, endpoint, key, body)
         }
-        val root = reply.root ?: return ""
+        when {
+            reply.status == 401 || reply.status == 403 ->
+                return TimingOutcome(status = TimingStatus.KEY_REJECTED)
+            reply.status == 429 -> return TimingOutcome(status = TimingStatus.RATE_LIMITED)
+            reply.status < 0 || reply.status >= 500 ->
+                return TimingOutcome(status = TimingStatus.NETWORK)
+            reply.status !in 200..299 -> return TimingOutcome(status = TimingStatus.FAILED)
+        }
+        val root = reply.root ?: return TimingOutcome(status = TimingStatus.FAILED)
         val segments = root.path("segments")
-        if (!segments.isArray) return ""
+        if (!segments.isArray) return TimingOutcome(status = TimingStatus.EMPTY)
         val starts = ArrayList<Double>()
         val spoken = ArrayList<Pair<Double, String>>()
         for (segment in segments) {
@@ -660,17 +748,22 @@ object Lyrics {
             starts += start
             if (text.isNotEmpty()) spoken += start to text
         }
-        if (starts.isEmpty()) return ""
+        if (starts.isEmpty()) return TimingOutcome(status = TimingStatus.EMPTY)
         // Save Lyrics keeps the description's words and borrows only the
         // clock. A different line count is spread across the timed segments;
         // on a song in another language the transcript's own words are often
         // wrong, while the description is the published lyric text.
-        if (preferredText.isNotBlank()) {
-            return timedDescription(preferredText, starts, durationSeconds)
+        val lrc = if (preferredText.isNotBlank()) {
+            timedDescription(preferredText, starts, durationSeconds)
+        } else {
+            spoken.joinToString("\n") { (start, text) ->
+                "[" + lrcTime(start) + "]" + text
+            }
         }
-        return spoken.joinToString("\n") { (start, text) ->
-            "[" + lrcTime(start) + "]" + text
-        }
+        return TimingOutcome(
+            lrc = lrc,
+            status = if (lrc.isBlank()) TimingStatus.EMPTY else TimingStatus.SAVED,
+        )
     }
 
     private fun timedDescription(

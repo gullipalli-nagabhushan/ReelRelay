@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     private var lastProgress = -1
     private var lastPercentText = ""
     private var lastStatusText = ""
-    private var lastEngineText = ""
     private var selectedTab = TAB_VIDEO
     private var suppressTabCallback = false
     private var suppressCoverShape = false
@@ -76,8 +75,11 @@ class MainActivity : AppCompatActivity() {
     private var lastPlaylist: PlaylistListing? = null
     private var suppressPlaylist = false
     private var carouselWidthSetting = "comfortable"
-    private var lastAiReady: Boolean? = null
-    private var groqReady = false
+    private var lastGroqStatus: Lyrics.KeyStatus? = null
+    private var lastEngineLed = -1
+    private var panelExpanded = false
+    private var lastGuidance = ""
+    private var lastDetails = ""
 
     private val storagePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -156,7 +158,8 @@ class MainActivity : AppCompatActivity() {
             if (!suppressPlaylist) viewModel.selectAllPlaylist(checked)
         }
         carouselWidthSetting = SettingsStore.load(this).carouselWidth
-        groqReady = !SettingsStore.groqKey(this).isNullOrBlank()
+        binding.panelToggleRow.setOnClickListener { togglePanel() }
+        binding.panelToggle.setOnClickListener { togglePanel() }
 
         binding.saveLyricsSwitch.setOnCheckedChangeListener { _, checked ->
             if (!suppressExtras) viewModel.setSaveLyrics(checked)
@@ -343,25 +346,26 @@ class MainActivity : AppCompatActivity() {
         binding.loadingBar.isVisible = state.loadingInfo
         binding.previewButton.isEnabled = !state.loadingInfo && !state.downloading
 
-        val engineText = when {
-            state.engineError != null -> "Engine error: ${state.engineError}"
-            state.engineReady -> "On-device engine ready · yt-dlp + ffmpeg"
-            else -> getString(R.string.startup)
+        // The home dot is the real engine light: green only after yt-dlp and
+        // ffmpeg both started, rose when boot failed, grey while starting.
+        val engineColor = when {
+            state.engineError != null -> R.color.rr_rose
+            state.engineReady -> R.color.rr_green
+            else -> R.color.rr_idle
         }
-        if (engineText != lastEngineText) {
-            lastEngineText = engineText
-            binding.engineStatus.text = engineText
-            binding.engineStatus.setTextColor(
-                ContextCompat.getColor(
-                    this,
-                    if (state.engineError != null) R.color.rr_rose else R.color.rr_white,
-                )
-            )
+        if (engineColor != lastEngineLed) {
+            lastEngineLed = engineColor
+            binding.engineLed.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, engineColor))
+            binding.engineLed.contentDescription = when {
+                state.engineError != null -> getString(R.string.engine_bad)
+                state.engineReady -> getString(R.string.engine_good)
+                else -> getString(R.string.startup)
+            }
         }
 
         val info = state.info
         binding.mediaCard.isVisible = info != null
-        binding.homeHint.isVisible = info == null && !state.loadingInfo
         if (info != null && info !== lastInfo) {
             // A Settings change rebuilds the rows but describes the same media;
             // keeping the current tab and preview makes the change feel live.
@@ -402,8 +406,6 @@ class MainActivity : AppCompatActivity() {
         val hasContent = videoChoices.isNotEmpty() || audioChoices.isNotEmpty() || images.isNotEmpty()
 
         binding.downloadCard.isVisible = info != null && hasContent
-        binding.actionBar.isVisible = info != null && hasContent
-
         renderVideoChoices(videoChoices, state)
         renderAudioChoices(audioChoices, state)
         renderImages(images, state)
@@ -561,17 +563,35 @@ class MainActivity : AppCompatActivity() {
             binding.extrasSection.isVisible = false
             return
         }
-        // A small LED says whether Groq is ready before the user turns a switch
-        // on, mirroring the desktop model indicator.
-        if (groqReady != lastAiReady) {
-            lastAiReady = groqReady
+        // Green means the saved key was just proved usable with a real
+        // request. Grey means no key, amber means busy/offline, rose means
+        // the key was rejected.
+        if (state.groqStatus != lastGroqStatus) {
+            lastGroqStatus = state.groqStatus
             binding.aiStatusLed.isVisible = true
             binding.aiStatusText.isVisible = true
             binding.aiStatusText.text = getString(
-                if (groqReady) R.string.ai_status_ready else R.string.ai_status_missing
+                when (state.groqStatus) {
+                    Lyrics.KeyStatus.READY -> R.string.ai_status_ready
+                    Lyrics.KeyStatus.MISSING -> R.string.ai_status_missing
+                    Lyrics.KeyStatus.INVALID -> R.string.ai_status_invalid
+                    Lyrics.KeyStatus.RATE_LIMIT -> R.string.ai_status_busy
+                    Lyrics.KeyStatus.NETWORK -> R.string.ai_status_offline
+                    Lyrics.KeyStatus.CHECKING -> R.string.ai_status_checking
+                }
             )
             binding.aiStatusLed.backgroundTintList = ColorStateList.valueOf(
-                ContextCompat.getColor(this, if (groqReady) R.color.rr_green else R.color.rr_idle)
+                ContextCompat.getColor(
+                    this,
+                    when (state.groqStatus) {
+                        Lyrics.KeyStatus.READY -> R.color.rr_green
+                        Lyrics.KeyStatus.INVALID -> R.color.rr_rose
+                        Lyrics.KeyStatus.RATE_LIMIT,
+                        Lyrics.KeyStatus.NETWORK,
+                        -> R.color.rr_amber
+                        else -> R.color.rr_idle
+                    },
+                )
             )
         }
         val captions = info.captions
@@ -876,25 +896,87 @@ class MainActivity : AppCompatActivity() {
         }
 
         val status = state.status.ifBlank {
-            if (state.downloading) getString(R.string.downloading) else getString(R.string.downloads_hint)
+            when {
+                state.downloading -> getString(R.string.downloading)
+                state.info != null -> getString(R.string.dock_ready)
+                else -> getString(R.string.dock_start)
+            }
         }
         if (status != lastStatusText) {
             lastStatusText = status
             binding.statusText.text = status
         }
         val completed = !state.downloading && state.completedKeys.isNotEmpty() && state.error == null
+        val failed = state.error != null
         binding.statusText.setTextColor(
             ContextCompat.getColor(
                 this,
-                if (completed) R.color.rr_green else R.color.rr_text_soft,
+                when {
+                    failed -> R.color.rr_rose
+                    completed -> R.color.rr_green
+                    else -> R.color.rr_text_soft
+                },
+            )
+        )
+        binding.panelLed.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(
+                this,
+                when {
+                    failed -> R.color.rr_rose
+                    state.downloading -> R.color.rr_cyan
+                    completed -> R.color.rr_green
+                    state.engineReady -> R.color.rr_green
+                    else -> R.color.rr_idle
+                },
             )
         )
         binding.progressPercent.setTextColor(
             ContextCompat.getColor(this, if (completed) R.color.rr_green else R.color.rr_white)
         )
+
+        val guidance = guidanceFor(state)
+        if (guidance != lastGuidance) {
+            lastGuidance = guidance
+            binding.guidanceText.text = guidance
+        }
+        val details = detailsFor()
+        if (details != lastDetails) {
+            lastDetails = details
+            binding.panelDetails.text = details
+        }
+        binding.panelDetails.isVisible = panelExpanded
+        binding.panelToggle.text = getString(
+            if (panelExpanded) R.string.dock_less else R.string.dock_more
+        )
         binding.cancelButton.isVisible = state.downloading
         binding.urlLayout.isEnabled = !state.downloading
     }
+
+    /** Tap the dock to reveal one short help line; tap again to hide it. */
+    private fun togglePanel() {
+        panelExpanded = !panelExpanded
+        binding.panelDetails.isVisible = panelExpanded
+        binding.panelToggle.text = getString(
+            if (panelExpanded) R.string.dock_less else R.string.dock_more
+        )
+    }
+
+    /** Fixed, state-driven guidance. No network or model call is involved. */
+    private fun guidanceFor(state: MainUiState): String = when {
+        state.downloading -> getString(R.string.dock_guidance_downloading)
+        state.engineError != null -> getString(R.string.dock_guidance_engine)
+        state.loadingInfo -> getString(R.string.dock_guidance_loading)
+        state.info == null -> getString(R.string.dock_guidance_start)
+        state.error != null -> getString(R.string.dock_guidance_error)
+        state.completedKeys.isNotEmpty() -> getString(R.string.dock_guidance_saved)
+        state.choices.isEmpty() -> getString(R.string.dock_guidance_empty)
+        else -> getString(R.string.dock_guidance_choose)
+    }
+
+    private fun detailsFor(): String = getString(
+        R.string.dock_details,
+        MediaPublisher.folderLabel(this),
+    )
 
     /** Brings the format list into view when a download starts. */
     private fun scrollToProgress() {
@@ -971,7 +1053,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.refreshSession()
         viewModel.refreshSettings()
         carouselWidthSetting = SettingsStore.load(this).carouselWidth
-        groqReady = !SettingsStore.groqKey(this).isNullOrBlank()
+        viewModel.checkGroq(force = true)
         render(viewModel.state.value)
     }
 

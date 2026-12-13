@@ -118,4 +118,46 @@ class LyricsTranscribeTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `key validation only goes green after a real request`() {
+        fun check(code: Int, expected: Lyrics.KeyStatus) {
+            val server = MockWebServer()
+            server.enqueue(MockResponse().setResponseCode(code).setBody("{}"))
+            server.start()
+            try {
+                assertEquals(
+                    expected,
+                    Lyrics.validateKey("gsk-test", server.url("/models").toString()),
+                )
+            } finally {
+                server.shutdown()
+            }
+        }
+        check(200, Lyrics.KeyStatus.READY)
+        check(401, Lyrics.KeyStatus.INVALID)
+        check(429, Lyrics.KeyStatus.RATE_LIMIT)
+        assertEquals(Lyrics.KeyStatus.MISSING, Lyrics.validateKey(""))
+    }
+
+    @Test
+    fun `a rejected transcription key reports the reason and keeps no lrc`() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        server.start()
+        val audio = File.createTempFile("lyrics-sample", ".mp3")
+        audio.writeBytes(ByteArray(32))
+        try {
+            val outcome = Lyrics.transcribeForSidecar(
+                "gsk-bad",
+                audio,
+                server.url("/audio/transcriptions").toString(),
+            )
+            assertEquals("", outcome.lrc)
+            assertEquals(Lyrics.TimingStatus.KEY_REJECTED, outcome.status)
+        } finally {
+            audio.delete()
+            server.shutdown()
+        }
+    }
 }

@@ -84,6 +84,25 @@ def test_no_ai_outcome_is_not_cached_for_later_ai_use(
     assert ai_lyrics.peek(sample_info) is None
 
 
+def test_resolution_cache_never_keeps_stale_timings(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
+) -> None:
+    """A cached result must never pin an old, compressed .lrc timeline."""
+    timed = lyrics.Result(
+        source=lyrics.SOURCE_DESCRIPTION,
+        plain="one\ntwo",
+        synced="[00:00.00]one\n[00:00.90]two",
+    )
+    monkeypatch.setattr(ai_lyrics, "_extract", lambda info, tags, duration: timed)
+
+    _first, _cached = ai_lyrics.resolve(sample_info, {}, 213)
+    second, cached = ai_lyrics.resolve(sample_info, {}, 213)
+
+    assert cached is True
+    assert second.synced == ""
+    assert ai_lyrics.peek(sample_info).synced == ""
+
+
 def test_transcription_becomes_plain_and_timed_lyrics(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch, sample_info: dict
 ) -> None:

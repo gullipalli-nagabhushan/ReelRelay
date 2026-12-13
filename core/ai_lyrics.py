@@ -240,7 +240,11 @@ def cache_key(info: dict[str, Any], purpose: str = "lyrics") -> str:
     url = str(info.get("_source_url") or info.get("webpage_url") or "")
     duration = int(info.get("duration") or 0)
     title = str(info.get("title") or "")[:160]
-    raw = f"{purpose}|{platform}|{video_id or url}|{duration}|{title}"
+    # Bump this when the timing or extraction rules change. Without it an
+    # in-process cache from the previous code can serve compressed timings
+    # even though a fresh Whisper pass would span the whole song.
+    version = "timings-2026-12"
+    raw = f"{version}|{purpose}|{platform}|{video_id or url}|{duration}|{title}"
     return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()
 
 
@@ -312,7 +316,9 @@ def resolve(
         # Do not cache a free "no lyrics" outcome when AI was not requested:
         # the user may tick the AI box next and expect the transcription path.
         if free.available:
-            _CACHE.put(key, free)
+            # Timings are computed by synchronize() and must never be cached:
+            # a stale copy could pin lines to an old, short sample.
+            _CACHE.put(key, replace(free, synced="") if free.synced else free)
         return free, False
 
     # AI lyrics read the description first and transcribe only when it has no
@@ -325,7 +331,8 @@ def resolve(
         result = _extract(info, tags, duration)
         if not result.available and free.available:
             result = free
-        _CACHE.put(key, result)
+        # Cache the words only; a `.lrc` timing pass belongs to the caller.
+        _CACHE.put(key, replace(result, synced="") if result.synced else result)
         return result, False
 
 
