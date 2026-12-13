@@ -39,16 +39,23 @@ object Lyrics {
     private const val GROQ_MAX_COMPLETION_TOKENS = 8192
     private const val GROQ_MAX_LINES_PER_REQUEST = 40
     private const val ROMANIZE_SYSTEM =
-        "You romanize song lyrics into Latin letters (the English alphabet) " +
+        "You convert song lyrics into Latin letters (the English alphabet) " +
             "exactly as they sound when sung. This is transliteration, not " +
-            "translation: never replace a word with its English meaning, never " +
-            "explain, and never add, drop or reorder words. For example, Tamil " +
+            "translation: every word keeps its original language and meaning, " +
+            "only its spelling changes. Never replace a word with its English " +
+            "meaning, never explain, and never add, drop or reorder words. " +
+            "Word-by-word examples: Tamil \"காதல்\" becomes \"kaadhal\" (never " +
+            "\"love\"); Malayalam \"പുസ്തകം\" becomes \"pusthakam\" (never " +
+            "\"book\"); Telugu \"పుస్తకం\" becomes \"pusthakam\" (never " +
+            "\"book\"); Hindi \"दिल\" becomes \"dil\" (never \"heart\"); Tamil " +
             "\"காதல் என்பது ஒரு பூ\" becomes \"kaadhal enbadhu oru poo\", never " +
-            "\"love is a flower\". Keep English or already Latin-script words " +
-            "unchanged, and keep [unclear] markers. Return one JSON object with " +
-            "a \"lines\" array that has exactly one string for every input line, " +
-            "in the same order. Keep blank lines blank. Never merge or split " +
-            "lines. If a word cannot be romanized, keep it as written."
+            "\"love is a flower\". If a word has an obvious English meaning, " +
+            "still write how it sounds, not the meaning. Keep English or " +
+            "already Latin-script words unchanged, and keep [unclear] markers. " +
+            "Return one JSON object with a \"lines\" array that has exactly one " +
+            "string for every input line, in the same order. Keep blank lines " +
+            "blank. Never merge or split lines. If a word cannot be romanized, " +
+            "keep it as written."
     private val ENGLISH_STOPWORDS = setOf(
         "the", "a", "an", "and", "or", "but", "is", "are", "was", "were",
         "be", "been", "being", "to", "of", "in", "on", "at", "for", "with",
@@ -482,7 +489,14 @@ object Lyrics {
                 addObject().put("role", "system").put("content", ROMANIZE_SYSTEM)
                 addObject().put("role", "user").put(
                     "content",
-                    MAPPER.writeValueAsString(mapOf("lines" to lines)),
+                    MAPPER.writeValueAsString(
+                        mapOf(
+                            "instruction" to
+                                "Spell each line in English letters without translating. " +
+                                "Keep the original language, words and order.",
+                            "lines" to lines,
+                        )
+                    ),
                 )
             }
         }

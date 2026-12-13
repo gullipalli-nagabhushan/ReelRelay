@@ -12,13 +12,17 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Download tuning exposed on the in-app Settings page. */
+/** Download and appearance tuning exposed on the in-app Settings page. */
 data class DownloadSettings(
     val maxHeight: Int = 4320,
     val parallelDownloads: Boolean = true,
     val connections: Int = 12,
     val segmentMinMb: Int = 2,
     val segmentMaxMb: Int = 10,
+    /** Image carousel slide size: "compact", "comfortable" or "wide". */
+    val carouselWidth: String = "comfortable",
+    /** Tick every playlist entry when a new listing is read. */
+    val playlistSelectAll: Boolean = true,
 ) {
     fun sanitized(): DownloadSettings {
         val minimum = segmentMinMb.coerceIn(1, 16)
@@ -27,7 +31,13 @@ data class DownloadSettings(
             connections = connections.coerceIn(1, 32),
             segmentMinMb = minimum,
             segmentMaxMb = segmentMaxMb.coerceIn(minimum, 64),
+            carouselWidth = carouselWidth.takeIf { it in CAROUSEL_WIDTHS }
+                ?: "comfortable",
         )
+    }
+
+    companion object {
+        val CAROUSEL_WIDTHS = setOf("compact", "comfortable", "wide")
     }
 }
 
@@ -47,6 +57,8 @@ object SettingsStore {
     private const val KEY_CONNECTIONS = "parallel-connections"
     private const val KEY_SEGMENT_MIN = "segment-min-mb"
     private const val KEY_SEGMENT_MAX = "segment-max-mb"
+    private const val KEY_CAROUSEL = "carousel-width"
+    private const val KEY_PLAYLIST_ALL = "playlist-select-all"
     private const val SECRET_PREFS = "reelrelay-secrets"
     private const val KEY_GROQ = "groq-key"
 
@@ -58,6 +70,8 @@ object SettingsStore {
             connections = prefs.getInt(KEY_CONNECTIONS, 12),
             segmentMinMb = prefs.getInt(KEY_SEGMENT_MIN, 2),
             segmentMaxMb = prefs.getInt(KEY_SEGMENT_MAX, 10),
+            carouselWidth = prefs.getString(KEY_CAROUSEL, "comfortable").orEmpty(),
+            playlistSelectAll = prefs.getBoolean(KEY_PLAYLIST_ALL, true),
         ).sanitized()
     }
 
@@ -69,6 +83,8 @@ object SettingsStore {
             putInt(KEY_CONNECTIONS, clean.connections)
             putInt(KEY_SEGMENT_MIN, clean.segmentMinMb)
             putInt(KEY_SEGMENT_MAX, clean.segmentMaxMb)
+            putString(KEY_CAROUSEL, clean.carouselWidth)
+            putBoolean(KEY_PLAYLIST_ALL, clean.playlistSelectAll)
         }
     }
 

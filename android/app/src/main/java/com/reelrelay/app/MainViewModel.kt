@@ -48,6 +48,8 @@ data class MainUiState(
     val saveSubtitles: Boolean = false,
     val subtitleCode: String = "",
     val subtitleFormat: String = "srt",
+    /** URLs of playlist entries the next batch should download. */
+    val playlistSelection: Set<String> = emptySet(),
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -61,6 +63,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var downloadJob: Job? = null
     private var currentProcessId: String? = null
+
+    /** Raw extraction kept so a Settings change can rebuild the rows at once. */
+    private var rawInfo: MediaInfo? = null
+    private var playlistSample: MediaSummary? = null
+    private var appliedMaxHeight: Int? = null
 
     init {
         viewModelScope.launch {
@@ -83,6 +90,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            rawInfo = null
+            playlistSample = null
+            appliedMaxHeight = null
             _state.update {
                 it.copy(
                     loadingInfo = true,
@@ -100,7 +110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 app.awaitEngine().getOrThrow()
-                val cookies = cookiesPath()
+                val cookies = CookieStore.pathFor(app, url)
                 if (isPlaylistUrl(url)) {
                     loadPlaylist(url, cookies)
                 } else {
@@ -119,7 +129,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun loadVideo(url: String, cookies: String?) {
-        val maxHeight = SettingsStore.load(app).maxHeight
+        val settings = SettingsStore.load(app)
+        val maxHeight = settings.maxHeight
         val info = withContext(Dispatchers.IO) {
             repository.extractInfo(url, cookies)
         }
@@ -137,12 +148,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         )
+        rawInfo = info
+        appliedMaxHeight = maxHeight
         _state.update {
             it.copy(
                 loadingInfo = false,
                 info = measured,
                 choices = measured.choices,
                 playlist = null,
+                playlistSelection = emptySet(),
                 error = if (measured.choices.isEmpty() && measured.images.isEmpty()) {
                     "No downloadable formats were found for this link."
                 } else {
@@ -160,17 +174,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         // One short extract tells us which heights the playlist really offers.
-        val maxHeight = SettingsStore.load(app).maxHeight
+        val settings = SettingsStore.load(app)
+        val maxHeight = settings.maxHeight
         val sample = withContext(Dispatchers.IO) {
             readPlaylistSample(listing, cookies, maxHeight)
         }
         val summary = buildPlaylistSummary(listing, sample, maxHeight)
+        rawInfo = null
+        playlistSample = sample
+        appliedMaxHeight = maxHeight
         _state.update {
             it.copy(
                 loadingInfo = false,
                 info = summary,
                 choices = summary.choices,
                 playlist = listing,
+                playlistSelection = defaultPlaylistSelection(
+                    listing,
+                    settings.playlistSelectAll,
+                ),
                 error = null,
             )
         }
@@ -238,6 +260,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(subtitleFormat = normalised) }
     }
 
+    /** Tick or untick one playlist video before the batch starts. */
+    fun setPlaylistEntry(url: String, selected: Boolean) {
+        if (url.isBlank()) return
+        _state.update {
+            val next = if (selected) {
+                it.playlistSelection + url
+            } else {
+                it.playlistSelection - url
+            }
+            if (next == it.playlistSelection) it else it.copy(playlistSelection = next)
+        }
+    }
+
+    /** Select-all / clear-all for the current playlist listing. */
+    fun selectAllPlaylist(selectAll: Boolean) {
+        val listing = _state.value.playlist ?: return
+        val next = defaultPlaylistSelection(listing, selectAll)
+        _state.update {
+            if (next == it.playlistSelection) it else it.copy(playlistSelection = next)
+        }
+    }
+
+    /**
+     * Re-reads Settings and rebuilds the current rows when the height cap
+     * changed, so an option picked in Settings applies without pasting the
+     * link again. Appearance settings are read by the activity on resume.
+     */
+    fun refreshSettings() {
+        val settings = SettingsStore.load(app)
+        val current = _state.value
+        val info = current.info ?: return
+        if (settings.maxHeight == appliedMaxHeight) return
+        appliedMaxHeight = settings.maxHeight
+        val rebuilt = when {
+            current.playlist != null -> buildPlaylistSummary(
+                current.playlist,
+                playlistSample,
+                settings.maxHeight,
+            )
+            rawInfo != null -> buildSummary(rawInfo!!, settings.maxHeight)
+            else -> null
+        } ?: return
+        val merged = if (rebuilt.images.isEmpty() && info.images.isNotEmpty()) {
+            rebuilt.copy(images = info.images)
+        } else {
+            rebuilt
+        }
+        _state.update { it.copy(info = merged, choices = merged.choices) }
+    }
+
     /**
      * Starts one format chosen from a Video or Audio row.
      *
@@ -255,6 +327,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // A green "Downloaded" row is a finished job, not a button to run
         // again. Tapping it used to start a second copy.
         if (key in snapshot.completedKeys) return
+        val playlist = snapshot.playlist
+        val entries = playlist?.let {
+            selectedPlaylistEntries(it, snapshot.playlistSelection)
+        }
+        if (playlist != null && entries.isNullOrEmpty()) {
+            _state.update {
+                it.copy(error = "Select at least one video in the playlist first.")
+            }
+            return
+        }
         val processId = "reelrelay-${System.currentTimeMillis()}"
         currentProcessId = processId
         val settings = SettingsStore.load(app)
@@ -274,14 +356,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 val customName = fileName?.takeIf { it.isNotBlank() }
-                val playlist = snapshot.playlist
                 if (playlist != null) {
                     // An untouched dialog is just the playlist title; keep each
                     // entry's own title in that case.
                     val playlistName = customName?.takeIf {
                         it != sanitizeFileName(info.title) && it != info.title
                     }
-                    downloadPlaylist(playlist, choice, processId, settings, key, playlistName, extrasFor(snapshot, info, choice))
+                    downloadPlaylist(
+                        playlist,
+                        entries.orEmpty(),
+                        choice,
+                        processId,
+                        settings,
+                        key,
+                        playlistName,
+                        extrasFor(snapshot, info, choice),
+                    )
                 } else {
                     downloadSingle(
                         url,
@@ -493,7 +583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var lastPercent = -1
         var lastStatusAt = 0L
         try {
-            val cookies = cookiesPath()
+            val cookies = cookiesPath(url)
             val effectiveMeta = meta?.let { withAiTags(it) }
             // With AI tags on, the description's song name is authoritative;
             // fall back to the video title when the description did not state
@@ -596,6 +686,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     private suspend fun downloadPlaylist(
         listing: PlaylistListing,
+        selectedEntries: List<PlaylistEntry>,
         choice: FormatChoice,
         processId: String,
         settings: DownloadSettings,
@@ -603,15 +694,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fileName: String? = null,
         extras: DownloadExtras = DownloadExtras(),
     ) {
-        val total = listing.entries.size
-        val cookies = cookiesPath()
+        val total = selectedEntries.size
         val customBase = fileName?.takeIf { it.isNotBlank() }?.let(::sanitizeFileName)
         var saved = 0
         var overall = 0
         var companions = 0
         val failed = mutableListOf<String>()
 
-        for ((index, entry) in listing.entries.withIndex()) {
+        for ((index, entry) in selectedEntries.withIndex()) {
             currentCoroutineContext().ensureActive()
             currentProcessId = "$processId-$index"
             val position = index + 1
@@ -641,7 +731,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         entry.title,
                         choice,
                         "$processId-$index",
-                        cookies,
+                        cookiesPath(entry.url),
                         meta,
                         settings,
                         entryName,
@@ -736,8 +826,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun cookiesPath(): String? =
-        if (CookieStore.hasCookies(app)) CookieStore.file(app).absolutePath else null
+    private fun cookiesPath(url: String? = null): String? =
+        CookieStore.pathFor(app, url)
 
     private fun progressLine(progress: Float, eta: Long, line: String): String {
         val percent = progress.coerceIn(0f, 100f).toInt()

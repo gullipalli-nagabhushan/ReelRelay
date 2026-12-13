@@ -184,6 +184,39 @@ internal fun ImageChoice.detailFor(shape: String): String =
         .filter { it.isNotBlank() }
         .joinToString(" · ")
 
+/**
+ * Width of one carousel slide, taken from the phone's screen width.
+ *
+ * Slides are sized from the display instead of a fixed 92dp thumbnail, so a
+ * portrait Reel photo stays tall and a landscape frame stays wide. The three
+ * settings map to a compact, comfortable or near-full-width card.
+ */
+internal fun carouselSlideWidthPx(screenWidthPx: Int, width: String): Int {
+    val fraction = when (width) {
+        "compact" -> 0.52
+        "wide" -> 0.86
+        else -> 0.70
+    }
+    val screen = screenWidthPx.coerceAtLeast(1)
+    return (screen * fraction).toInt().coerceIn(1, screen)
+}
+
+/**
+ * Height-to-width ratio a slide or row thumbnail should draw for [shape].
+ *
+ * A real photo keeps its own ratio (within a sane range for list layout) and a
+ * cropped shape uses the crop's ratio, so the preview matches the saved file.
+ */
+internal fun ImageChoice.previewAspect(shape: String): Double {
+    val (outWidth, outHeight) = outputSize(shape)
+    if (outWidth <= 0 || outHeight <= 0) return 0.75
+    return (outHeight.toDouble() / outWidth).coerceIn(0.4, 2.4)
+}
+
+/** Pixel height for a preview [widthPx] wide at [aspect] (height ÷ width). */
+internal fun previewHeightPx(widthPx: Int, aspect: Double): Int =
+    (widthPx.coerceAtLeast(1) * aspect).toInt().coerceAtLeast(1)
+
 /** Music/source tags parsed from a yt-dlp payload. */
 data class MediaTags(
     val artist: String = "",

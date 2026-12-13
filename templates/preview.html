@@ -167,8 +167,12 @@
                     <label class="switch-row">
                         <input type="checkbox" id="lyricsSidecar">
                         <span class="switch-ui" aria-hidden="true"></span>
-                        <span>Save lyrics as <strong>.lrc</strong></span>
+                        <span>Save lyrics as a phonetic <strong>.lrc</strong></span>
                     </label>
+                    <p class="extras-sub" style="margin: 6px 0 0 34px;">
+                        The song’s own language is spelled in English letters
+                        (<em>kaadhal</em>, not “love”). The words are transliterated, never translated.
+                    </p>
                 </div>
                 {% endif %}
                 {% if media.captions.has_any %}
@@ -419,8 +423,10 @@
                         landscape (16:9), portrait (9:16), square (1:1) or let Auto follow the source.
                         Lyrics come
                         from the description or LRCLIB and include synchronized LRC lines when
-                        timings are available. Tick <strong>AI lyrics</strong> to transcribe the
-                        audio with Groq when the free sources find nothing.
+                        timings are available. A saved .lrc keeps the original language spelled in
+                        English letters (transliteration), never an English translation. Tick
+                        <strong>AI lyrics</strong> to transcribe the audio with Groq when the free
+                        sources find nothing.
                     </p>
                 </div>
 

@@ -52,4 +52,26 @@ class ImageOutputTest {
     fun `detail includes the quality and the output size`() {
         assertEquals("Photo · 720×720 JPG · cropped", photo().detailFor("square"))
     }
+
+    @Test
+    fun `preview follows the ratio the file will have`() {
+        assertEquals(720.0 / 1280.0, photo().previewAspect("auto"), 1e-9)
+        assertEquals(1.0, photo().previewAspect("square"), 1e-9)
+        assertEquals(16.0 / 9.0, photo().previewAspect("portrait"), 1e-9)
+        assertEquals(9.0 / 16.0, photo(720, 1280).previewAspect("landscape"), 1e-9)
+    }
+
+    @Test
+    fun `carousel slides scale with the screen width`() {
+        assertEquals(561, carouselSlideWidthPx(1080, "compact"))
+        assertEquals(756, carouselSlideWidthPx(1080, "comfortable"))
+        assertEquals(928, carouselSlideWidthPx(1080, "wide"))
+        assertEquals(8, carouselSlideWidthPx(10, "wide"))
+    }
+
+    @Test
+    fun `preview height keeps the same aspect`() {
+        assertEquals(1920, previewHeightPx(1080, 16.0 / 9.0))
+        assertEquals(540, previewHeightPx(960, 9.0 / 16.0))
+    }
 }

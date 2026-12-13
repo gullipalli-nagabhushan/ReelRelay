@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -72,6 +73,11 @@ class MainActivity : AppCompatActivity() {
     private var suppressExtras = false
     private var lastCaptionKey = ""
     private var lastSubtitleCode = ""
+    private var lastPlaylist: PlaylistListing? = null
+    private var suppressPlaylist = false
+    private var carouselWidthSetting = "comfortable"
+    private var lastAiReady: Boolean? = null
+    private var groqReady = false
 
     private val storagePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -146,6 +152,11 @@ class MainActivity : AppCompatActivity() {
         }
         binding.imageCarouselPrev.setOnClickListener { scrollImageCarousel(-1) }
         binding.imageCarouselNext.setOnClickListener { scrollImageCarousel(1) }
+        binding.playlistSelectAll.setOnCheckedChangeListener { _, checked ->
+            if (!suppressPlaylist) viewModel.selectAllPlaylist(checked)
+        }
+        carouselWidthSetting = SettingsStore.load(this).carouselWidth
+        groqReady = !SettingsStore.groqKey(this).isNullOrBlank()
 
         binding.saveLyricsSwitch.setOnCheckedChangeListener { _, checked ->
             if (!suppressExtras) viewModel.setSaveLyrics(checked)
@@ -233,6 +244,14 @@ class MainActivity : AppCompatActivity() {
     private fun requestDownload(choice: FormatChoice) {
         val state = viewModel.state.value
         if (state.downloading || choice.downloadKey() in state.completedKeys) return
+        if (state.playlist != null && state.playlistSelection.isEmpty()) {
+            Snackbar.make(
+                binding.root,
+                getString(R.string.playlist_summary_none),
+                Snackbar.LENGTH_LONG,
+            ).show()
+            return
+        }
         promptFileName(defaultFileName()) { name ->
             pendingFileName = name
             if (needsLegacyPermission()) {
@@ -304,10 +323,9 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Moves the image strip roughly one thumbnail left or right. */
+    /** Moves the image strip roughly one slide left or right. */
     private fun scrollImageCarousel(direction: Int) {
-        val step = (92 * resources.displayMetrics.density).toInt() +
-            (8 * resources.displayMetrics.density).toInt()
+        val step = (binding.imageCarousel.getChildAt(0)?.width ?: slideWidthPx()) + dp(10)
         binding.imageCarouselScroll.smoothScrollBy(direction * step, 0)
     }
 
@@ -345,8 +363,12 @@ class MainActivity : AppCompatActivity() {
         binding.mediaCard.isVisible = info != null
         binding.homeHint.isVisible = info == null && !state.loadingInfo
         if (info != null && info !== lastInfo) {
+            // A Settings change rebuilds the rows but describes the same media;
+            // keeping the current tab and preview makes the change feel live.
+            val sameMedia = lastInfo?.webpageUrl == info.webpageUrl &&
+                lastInfo?.title == info.title
             lastInfo = info
-            selectedTab = TAB_VIDEO
+            if (!sameMedia) selectedTab = TAB_VIDEO
             binding.titleText.text = info.title
             binding.uploaderText.text = info.uploader
             binding.uploaderText.isVisible = info.uploader.isNotBlank()
@@ -357,10 +379,7 @@ class MainActivity : AppCompatActivity() {
                 info.images.firstOrNull()?.headers?.forEach { (key, value) -> addHeader(key, value) }
             }
 
-            val playlist = state.playlist
-            binding.playlistText.isVisible = playlist != null
-            if (playlist != null) {
-                binding.playlistText.text = playlistPreview(playlist)
+            if (state.playlist != null) {
                 lastPreview = null
                 releasePlayer()
                 binding.playerView.isVisible = false
@@ -388,6 +407,7 @@ class MainActivity : AppCompatActivity() {
         renderVideoChoices(videoChoices, state)
         renderAudioChoices(audioChoices, state)
         renderImages(images, state)
+        renderPlaylist(state)
         renderExtras(state, info)
         syncCoverShape(state.coverShape)
         syncImageShape(state.imageShape)
@@ -452,6 +472,12 @@ class MainActivity : AppCompatActivity() {
         binding.videoSection.isVisible = selectedTab == TAB_VIDEO
         binding.audioSection.isVisible = selectedTab == TAB_AUDIO
         binding.imagesSection.isVisible = selectedTab == TAB_IMAGES
+        if (selectedTab == TAB_IMAGES) {
+            binding.imageCarouselScroll.post {
+                val current = viewModel.state.value
+                sizeCarouselSlides(current.info?.images.orEmpty(), current.imageShape)
+            }
+        }
         // Lyrics are an audio companion and subtitles a video companion, so
         // only the matching option is shown on each tab.
         binding.extrasSection.isVisible = info != null && (showLyrics || showSubtitles)
@@ -459,6 +485,70 @@ class MainActivity : AppCompatActivity() {
         binding.fillTagsSwitch.isVisible = showLyrics
         binding.saveSubtitlesSwitch.isVisible = showSubtitles
         binding.subtitleOptions.isVisible = showSubtitles && state.saveSubtitles
+    }
+
+    /**
+     * Playlist picker: one checkbox per video, a select-all control and a
+     * running count. Rows are rebuilt only when the listing itself changes, so
+     * ticking a box never scrolls the list back to the top.
+     */
+    private fun renderPlaylist(state: MainUiState) {
+        val listing = state.playlist
+        binding.playlistSection.isVisible = listing != null
+        val total = listing?.entries?.size ?: 0
+        if (listing == null) {
+            lastPlaylist = null
+            binding.playlistList.removeAllViews()
+            return
+        }
+        val selected = state.playlistSelection
+        val chosen = listing.entries.count { it.url in selected }
+        binding.playlistText.text = when {
+            total == 0 -> getString(R.string.playlist_summary_none)
+            chosen == 0 -> getString(R.string.playlist_summary_none)
+            chosen == total -> getString(R.string.playlist_summary_all, total)
+            else -> getString(R.string.playlist_summary, chosen, total)
+        }
+        binding.playlistSelectAll.isVisible = total > 1
+        suppressPlaylist = true
+        binding.playlistSelectAll.isChecked = total > 0 && chosen == total
+        suppressPlaylist = false
+
+        if (listing !== lastPlaylist) {
+            lastPlaylist = listing
+            binding.playlistList.removeAllViews()
+            for ((index, entry) in listing.entries.withIndex()) {
+                val row = layoutInflater.inflate(
+                    R.layout.item_playlist_entry,
+                    binding.playlistList,
+                    false,
+                )
+                row.findViewById<TextView>(R.id.playlistEntryTitle).text =
+                    "${index + 1}. ${entry.title}"
+                val duration = row.findViewById<TextView>(R.id.playlistEntryDuration)
+                duration.text = entry.durationLabel
+                duration.isVisible = entry.durationLabel.isNotBlank()
+                val check = row.findViewById<com.google.android.material.checkbox.MaterialCheckBox>(
+                    R.id.playlistEntryCheck
+                )
+                check.setOnCheckedChangeListener { _, checked ->
+                    if (!suppressPlaylist) viewModel.setPlaylistEntry(entry.url, checked)
+                }
+                row.setOnClickListener { check.isChecked = !check.isChecked }
+                binding.playlistList.addView(row)
+            }
+        }
+
+        suppressPlaylist = true
+        for (index in 0 until binding.playlistList.childCount) {
+            val entry = listing.entries.getOrNull(index) ?: continue
+            val row = binding.playlistList.getChildAt(index)
+            val check = row.findViewById<com.google.android.material.checkbox.MaterialCheckBox>(
+                R.id.playlistEntryCheck
+            )
+            check.isChecked = entry.url in selected
+        }
+        suppressPlaylist = false
     }
 
     /**
@@ -470,6 +560,19 @@ class MainActivity : AppCompatActivity() {
         if (info == null) {
             binding.extrasSection.isVisible = false
             return
+        }
+        // A small LED says whether Groq is ready before the user turns a switch
+        // on, mirroring the desktop model indicator.
+        if (groqReady != lastAiReady) {
+            lastAiReady = groqReady
+            binding.aiStatusLed.isVisible = true
+            binding.aiStatusText.isVisible = true
+            binding.aiStatusText.text = getString(
+                if (groqReady) R.string.ai_status_ready else R.string.ai_status_missing
+            )
+            binding.aiStatusLed.backgroundTintList = ColorStateList.valueOf(
+                ContextCompat.getColor(this, if (groqReady) R.color.rr_green else R.color.rr_idle)
+            )
         }
         val captions = info.captions
         val captionKey = captions.joinToString("|") { "${it.code}:${it.automatic}" }
@@ -617,7 +720,12 @@ class MainActivity : AppCompatActivity() {
             val row = binding.imagesList.getChildAt(index)
             // Keep the promised download size in step with the shape toggle.
             row.findViewById<TextView>(R.id.imageDetail).text = image.detailFor(state.imageShape)
-            applyPreviewShape(row.findViewById(R.id.imageThumb), image, state.imageShape)
+            applyPreviewShape(
+                row.findViewById(R.id.imageThumb),
+                image,
+                state.imageShape,
+                rowThumbWidthPx(),
+            )
             val key = image.downloadKey()
             val downloaded = key in state.completedKeys
             val active = state.downloading && state.activeKey == key
@@ -642,13 +750,26 @@ class MainActivity : AppCompatActivity() {
         }
 
         // The preview strip follows the same shape so the image itself, not
-        // just the caption, shows what the crop will look like.
+        // just the caption, shows what the crop will look like. Slides are
+        // sized from the real screen width and the photo's own ratio.
+        sizeCarouselSlides(images, state.imageShape)
+    }
+
+    /**
+     * Applies the slide width and each photo's real ratio.
+     *
+     * Called again when the Images tab becomes visible: a GONE tab has no
+     * measured width, so the first pass falls back to the display size.
+     */
+    private fun sizeCarouselSlides(images: List<ImageChoice>, shape: String) {
+        val slideWidth = slideWidthPx()
         for (index in 0 until binding.imageCarousel.childCount) {
             val image = images.getOrNull(index) ?: continue
             applyPreviewShape(
                 binding.imageCarousel.getChildAt(index),
                 image,
-                state.imageShape,
+                shape,
+                slideWidth,
             )
         }
     }
@@ -663,24 +784,33 @@ class MainActivity : AppCompatActivity() {
         image.outputLabel(shape)
 
     /**
-     * Resizes a thumbnail to the aspect ratio of the file [shape] will save,
-     * so changing Auto/Landscape/Portrait/Square reshapes the picture itself
-     * like an editor's live crop preview. Coil's centre-crop then paints the
-     * same centre area [ImageCropper] writes.
+     * Resizes a thumbnail to [width] and the aspect ratio of the file [shape]
+     * will save, so changing Auto/Landscape/Portrait/Square reshapes the
+     * picture itself like an editor's live crop preview. Coil's centre-crop then
+     * paints the same centre area [ImageCropper] writes.
      */
-    private fun applyPreviewShape(view: View, image: ImageChoice, shape: String) {
+    private fun applyPreviewShape(view: View, image: ImageChoice, shape: String, width: Int) {
         val params = view.layoutParams ?: return
-        if (params.width <= 0) return
-        val (outWidth, outHeight) = image.outputSize(shape)
-        val height = if (outWidth > 0 && outHeight > 0) {
-            (params.width.toLong() * outHeight / outWidth).toInt().coerceAtLeast(1)
-        } else {
-            params.width
-        }
-        if (params.height == height) return
+        val height = previewHeightPx(width, image.previewAspect(shape))
+        if (params.width == width && params.height == height) return
+        params.width = width
         params.height = height
         view.layoutParams = params
     }
+
+    /** Width of one carousel slide from the measured strip and the setting. */
+    private fun slideWidthPx(): Int {
+        val available = binding.imageCarouselScroll.width
+            .takeIf { it > 0 }
+            ?: (resources.displayMetrics.widthPixels - dp(48))
+        return carouselSlideWidthPx(available, carouselWidthSetting)
+    }
+
+    /** Row thumbnails stay small but follow the screen and the real ratio. */
+    private fun rowThumbWidthPx(): Int =
+        (resources.displayMetrics.widthPixels * 0.26f).toInt().coerceIn(dp(64), dp(112))
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     /** Keeps the segmented control in step with the ViewModel's saved choice. */
     private fun syncCoverShape(shape: String) {
@@ -771,17 +901,6 @@ class MainActivity : AppCompatActivity() {
         binding.scroll.smoothScrollTo(0, binding.downloadCard.top)
     }
 
-    private fun playlistPreview(listing: PlaylistListing): String {
-        val shown = listing.entries.take(5).mapIndexed { index, entry ->
-            "${index + 1}. ${entry.title}"
-        }
-        return buildString {
-            append(shown.joinToString("\n"))
-            val rest = listing.entries.size - shown.size
-            if (rest > 0) append("\n…and $rest more")
-        }
-    }
-
     /**
      * media3 marks the data-source factories as unstable, but they are the
      * documented way to attach request headers to the preview stream.
@@ -847,8 +966,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // The Settings screen can add a session through the in-app login.
+        // Settings can add a session, change the height cap or resize the
+        // carousel. Apply them in place so the user never restarts the app.
         viewModel.refreshSession()
+        viewModel.refreshSettings()
+        carouselWidthSetting = SettingsStore.load(this).carouselWidth
+        groqReady = !SettingsStore.groqKey(this).isNullOrBlank()
+        render(viewModel.state.value)
     }
 
     override fun onDestroy() {

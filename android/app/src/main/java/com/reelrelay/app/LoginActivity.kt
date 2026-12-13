@@ -109,7 +109,7 @@ class LoginActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
-                    CookieStore.saveCookies(this@LoginActivity, captured.values)
+                    CookieStore.saveCookies(this@LoginActivity, platform, captured.values)
                 }.getOrDefault(0)
             }
             binding.saveCookies.isEnabled = true

@@ -1,6 +1,7 @@
 package com.reelrelay.app
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -51,6 +52,14 @@ class SettingsActivity : AppCompatActivity() {
         .map { "$it MiB" to it }
     private val segmentMaxOptions = listOf(2, 4, 6, 8, 10, 12, 16)
         .map { "$it MiB" to it }
+    private val carouselOptions: List<Pair<String, String>> by lazy {
+        listOf(
+            getString(R.string.carousel_compact) to "compact",
+            getString(R.string.carousel_comfortable) to "comfortable",
+            getString(R.string.carousel_wide) to "wide",
+        )
+    }
+    private var suppressAppearance = false
 
     private val openCookies =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -77,6 +86,7 @@ class SettingsActivity : AppCompatActivity() {
 
         settings = SettingsStore.load(this)
         bindDropdowns()
+        bindAppearance()
         bindGroq()
         bindSession()
 
@@ -100,7 +110,20 @@ class SettingsActivity : AppCompatActivity() {
         setup(binding.segmentMaxInput, segmentMaxOptions, settings.segmentMaxMb) { value ->
             update(settings.copy(segmentMaxMb = value))
         }
+        setup(binding.carouselInput, carouselOptions, settings.carouselWidth) { value ->
+            update(settings.copy(carouselWidth = value))
+        }
         refreshTexts()
+    }
+
+    /** Playlist default, which only affects the next listing that is read. */
+    private fun bindAppearance() {
+        suppressAppearance = true
+        binding.playlistSelectAllSwitch.isChecked = settings.playlistSelectAll
+        suppressAppearance = false
+        binding.playlistSelectAllSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!suppressAppearance) update(settings.copy(playlistSelectAll = checked))
+        }
     }
 
     /**
@@ -120,6 +143,10 @@ class SettingsActivity : AppCompatActivity() {
         setText(binding.connectionsInput, connectionOptions, settings.connections)
         setText(binding.segmentMinInput, segmentMinOptions, settings.segmentMinMb)
         setText(binding.segmentMaxInput, segmentMaxOptions, settings.segmentMaxMb)
+        setText(binding.carouselInput, carouselOptions, settings.carouselWidth)
+        suppressAppearance = true
+        binding.playlistSelectAllSwitch.isChecked = settings.playlistSelectAll
+        suppressAppearance = false
     }
 
     private fun <T> setup(
@@ -171,6 +198,21 @@ class SettingsActivity : AppCompatActivity() {
     private fun showGroqStatus(message: String) {
         binding.groqStatus.text = message
         binding.groqStatus.isVisible = message.isNotBlank()
+        updateGroqLed()
+    }
+
+    /** Small green LED beside the Groq heading, like the home screen's. */
+    private fun updateGroqLed() {
+        val ready = !SettingsStore.groqKey(this).isNullOrBlank()
+        binding.groqLed.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, if (ready) R.color.rr_green else R.color.rr_idle)
+        )
+        binding.groqLedText.text = getString(
+            if (ready) R.string.ai_status_ready else R.string.ai_status_missing
+        )
+        binding.groqLedText.setTextColor(
+            ContextCompat.getColor(this, if (ready) R.color.rr_green else R.color.rr_muted)
+        )
     }
 
     private fun bindSession() {
@@ -185,7 +227,7 @@ class SettingsActivity : AppCompatActivity() {
             openCookies.launch(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"))
         }
         binding.cookiesClear.setOnClickListener {
-            CookieStore.clear(this)
+            CookieStore.clearAll(this)
             refreshCookies()
             toast(getString(R.string.settings_cookies_cleared))
         }
@@ -200,10 +242,12 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun refreshCookies() {
         val has = CookieStore.hasCookies(this)
-        // Once a session exists, signing in again is unnecessary. Keep the
-        // screen calm: show what was added and a single Clear action.
-        binding.loginInstagram.isVisible = !has
-        binding.loginFacebook.isVisible = !has
+        // Each platform keeps its own jar, so a saved Instagram session does
+        // not hide the Facebook login.
+        binding.loginInstagram.isVisible =
+            !CookieStore.hasPlatform(this, CookieStore.PLATFORM_INSTAGRAM)
+        binding.loginFacebook.isVisible =
+            !CookieStore.hasPlatform(this, CookieStore.PLATFORM_FACEBOOK)
         binding.sessionNote.isVisible = !has
         binding.cookiesImport.isVisible = !has
         binding.cookiesClear.isVisible = has

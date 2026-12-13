@@ -219,4 +219,27 @@ class PlaylistTest {
             buildPlaylistSummary(listing, null).durationLabel,
         )
     }
+
+    @Test
+    fun `select all ticks every entry only when asked`() {
+        val listing = parsePlaylist(flatPlaylist, "https://www.youtube.com/playlist?list=PL123")!!
+
+        assertEquals(
+            listing.entries.map { it.url }.toSet(),
+            defaultPlaylistSelection(listing, true),
+        )
+        assertTrue(defaultPlaylistSelection(listing, false).isEmpty())
+    }
+
+    @Test
+    fun `selected entries keep the playlist order`() {
+        val listing = parsePlaylist(flatPlaylist, "https://www.youtube.com/playlist?list=PL123")!!
+        val chosen = setOf(listing.entries[2].url, listing.entries[0].url)
+
+        assertEquals(
+            listOf(listing.entries[0].url, listing.entries[2].url),
+            selectedPlaylistEntries(listing, chosen).map { it.url },
+        )
+        assertTrue(selectedPlaylistEntries(listing, emptySet()).isEmpty())
+    }
 }

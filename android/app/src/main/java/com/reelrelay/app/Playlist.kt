@@ -287,6 +287,28 @@ internal fun buildPlaylistChoices(sample: MediaSummary?, maxHeight: Int = 4320):
     return rows.map { if (it === suggested) it.copy(recommended = true) else it }
 }
 
+/**
+ * URLs ticked when a listing is first shown.
+ *
+ * The default comes from Settings so a user who always wants the whole
+ * playlist can keep every box checked.
+ */
+internal fun defaultPlaylistSelection(
+    listing: PlaylistListing,
+    selectAll: Boolean,
+): Set<String> = if (selectAll) listing.entries.map { it.url }.toSet() else emptySet()
+
+/**
+ * Entries the user ticked, in playlist order.
+ *
+ * The format rows download exactly this list, so unticking a video removes it
+ * from the batch instead of skipping it after the job has started.
+ */
+fun selectedPlaylistEntries(
+    listing: PlaylistListing,
+    selection: Set<String>,
+): List<PlaylistEntry> = listing.entries.filter { it.url in selection }
+
 private data class PlaylistAudioProfile(
     val label: String,
     val detail: String,

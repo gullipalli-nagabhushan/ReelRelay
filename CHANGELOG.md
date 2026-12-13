@@ -205,15 +205,33 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   with genre. The Android extras card gained the same **Fill song tags with AI**
   switch, and the web and Android download paths use it for the file name and
   embedded tags.
+- Android playlist downloads are now selective. The playlist card lists every
+  queued video with a checkbox, a **Select all** toggle and a live
+  "x of y selected" count; a quality row downloads exactly the ticked entries in
+  playlist order, so unticking a video removes it before the batch starts.
+  Settings can tick the whole list by default.
+- Android image previews are sized from the real photo aspect ratio and the
+  phone's screen width. Carousel slides and row thumbnails follow each photo's
+  own shape (or the selected crop), and a new **Image carousel size** setting
+  offers compact, comfortable and wide slides.
+- Instagram and Facebook sessions are stored in separate cookie jars. Signing
+  in to Instagram no longer touches the Facebook jar, each platform's login is
+  shown until that platform has a session, and a download only receives the jar
+  for its own site. A legacy mixed `cookies.txt` is split on first use.
+- The Android home screen and Settings show a small green LED beside the AI
+  options when a Groq key is saved, and a grey one when it is missing.
+- Android Settings changes now apply without restarting. Returning to the home
+  screen re-reads the height cap and carousel size, rebuilds the visible rows and
+  keeps the current tab and preview in place.
 
 ### Changed
 
 - Android download screen now mirrors the web page with **Video**, **Audio** and
   **Images** tabs, a download button on every row, option counts, disabled empty
   tabs and a green **Downloaded** badge on completed rows. The home screen no
-  longer shows cookie import; that lives in Settings. Once an Instagram or
-  Facebook session is saved, the login buttons are replaced by a green
-  **Cookies added** summary so there is nothing to sign into again.
+  longer shows cookie import; that lives in Settings. Each platform's login
+  button stays visible only while that platform has no saved session, so
+  Instagram and Facebook can be signed in independently.
 - Minimum supported Python is now 3.11, which current yt-dlp releases require.
   The Windows launcher rebuilds a `.venv` that was created with Python 3.10.
 - CI matrix now covers Python 3.11 through 3.15.
@@ -301,6 +319,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The launcher skips free-threaded Python builds (`3.13t`), which have no
   prebuilt wheels for `pydantic-core`, `httptools`, `watchfiles` or `pyyaml`,
   and rebuilds an existing `.venv` that uses one.
+- Groq lyric romanization now spells words instead of translating them. The
+  prompt gives explicit word-level examples (`പുസ്തകം` → `pusthakam`, never
+  "book"; `காதல்` → `kaadhal`, never "love") and tells the model that only the
+  spelling may change, on both the web app and Android.
 
 ## [3.0.0] - 2026-11-17
 

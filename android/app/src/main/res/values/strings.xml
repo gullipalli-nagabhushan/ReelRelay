@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ReelRelay</string>
-    <string name="tagline">Video up to 8K, tagged audio, and photo carousels — all on your phone. No PC needed.</string>
-    <string name="hero_features">YouTube · Instagram · Facebook — videos, Reels, photos and audio</string>
+    <string name="tagline">Video, audio and photo carousels — extracted on your phone.</string>
     <string name="url_hint">Paste a video, Short, Reel or playlist link</string>
     <string name="preview">Preview</string>
     <string name="paste">Paste</string>
@@ -29,11 +28,29 @@
     <string name="images_empty">No images were found for this link.</string>
     <string name="video_note">MP4 / H.264 plays on almost every device. VP9 and AV1 give better quality per byte.</string>
     <string name="audio_note">Audio keeps the video title, channel and source link. MP3, FLAC and M4A also embed cover art.</string>
-    <string name="extras_title">Companion files</string>
-    <string name="extras_note">Lyrics are saved beside audio downloads; subtitles are saved beside video downloads. Neither is mixed into the media.</string>
-    <string name="lyrics_toggle">Look up lyrics and save a .lrc file</string>
+    <string name="extras_title">AI &amp; companion files</string>
+    <string name="extras_note">Everything here is opt-in. AI helpers use the Groq key saved in Settings.</string>
+    <string name="lyrics_toggle">Keep lyrics, spelled in English letters</string>
+    <string name="lyrics_note">Reads the description first and adds Whisper timings. The .lrc keeps the song’s own language as a phonetic transliteration (kaadhal, not “love”) — it is never translated.</string>
     <string name="ai_tags_toggle">Fill song tags with AI (Groq)</string>
+    <string name="ai_tags_note">Uses the song’s own title, album, composer, artists, publisher, copyright and year from the description.</string>
     <string name="subtitles_toggle">Save subtitles separately</string>
+    <string name="subtitles_note">Saves one caption track beside the video; the video itself is never re-encoded.</string>
+    <string name="ai_status_ready">Groq ready</string>
+    <string name="ai_status_missing">No Groq key</string>
+    <string name="settings_appearance_title">Photos &amp; playlists</string>
+    <string name="settings_carousel_hint">Image carousel size</string>
+    <string name="settings_carousel_note">Slides and row previews follow each photo’s real aspect ratio at the width you pick.</string>
+    <string name="carousel_compact">Compact · more slides</string>
+    <string name="carousel_comfortable">Comfortable · balanced</string>
+    <string name="carousel_wide">Wide · one large slide</string>
+    <string name="settings_playlist_all">Select every playlist video by default</string>
+    <string name="settings_playlist_note">You can still untick any video in the list before downloading.</string>
+    <string name="playlist_select_all">Select all</string>
+    <string name="playlist_hint">Pick a quality below to download every ticked video, one after another.</string>
+    <string name="playlist_summary">%1$d of %2$d selected · choose a quality below</string>
+    <string name="playlist_summary_all">All %1$d videos selected · choose a quality below</string>
+    <string name="playlist_summary_none">No videos selected · tick at least one</string>
     <string name="subtitle_format_srt">SRT</string>
     <string name="subtitle_format_vtt">VTT</string>
     <string name="cover_shape_label">Cover shape</string>

@@ -75,17 +75,23 @@ _ENGLISH_STOPWORDS = frozenset(
     }
 )
 _ROMANIZE_SYSTEM = (
-    "You romanize song lyrics into Latin letters (the English alphabet) exactly "
-    "as they sound when sung. This is transliteration, not translation: never "
-    "replace a word with its English meaning, never explain, and never add, "
-    "drop or reorder words. For example, Tamil \"காதல் என்பது ஒரு பூ\" becomes "
-    "\"kaadhal enbadhu oru poo\", never \"love is a flower\". Keep English or "
-    "already Latin-script words unchanged, and keep [unclear] markers. Return "
-    "one JSON object with a \"lines\" array that has exactly one string for "
-    "every input line, in the same order. When the input also has a \"synced\" "
-    "array, return a \"synced\" array with exactly one string for every input "
-    "synced line, in the same order. Keep blank lines blank. Never merge or "
-    "split lines. If a word cannot be romanized, keep it as written."
+    "You convert song lyrics into Latin letters (the English alphabet) exactly "
+    "as they sound when sung. This is transliteration, not translation: every "
+    "word keeps its original language and meaning, only its spelling changes. "
+    "Never replace a word with its English meaning, never explain, and never "
+    "add, drop or reorder words. Word-by-word examples: Tamil \"காதல்\" becomes "
+    "\"kaadhal\" (never \"love\"); Malayalam \"പുസ്തകം\" becomes \"pusthakam\" "
+    "(never \"book\"); Telugu \"పుస్తకం\" becomes \"pusthakam\" (never "
+    "\"book\"); Hindi \"दिल\" becomes \"dil\" (never \"heart\"); Tamil \"காதல் "
+    "என்பது ஒரு பூ\" becomes \"kaadhal enbadhu oru poo\", never \"love is a "
+    "flower\". If a word has an obvious English meaning, still write how it "
+    "sounds, not the meaning. Keep English or already Latin-script words "
+    "unchanged, and keep [unclear] markers. Return one JSON object with a "
+    "\"lines\" array that has exactly one string for every input line, in the "
+    "same order. When the input also has a \"synced\" array, return a "
+    "\"synced\" array with exactly one string for every input synced line, in "
+    "the same order. Keep blank lines blank. Never merge or split lines. If a "
+    "word cannot be romanized, keep it as written."
 )
 _TAG_FIELDS = (
     "title",
@@ -1184,6 +1190,8 @@ def _romanize_chunked(
                     {
                         "role": "user",
                         "content": hint
+                        + "Transliterate each line into English letters. "
+                        "Keep the original language and word order; never translate.\n"
                         + json.dumps({key: chunk}, ensure_ascii=False),
                     },
                 ],
