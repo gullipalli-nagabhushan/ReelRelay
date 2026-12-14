@@ -31,8 +31,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The Windows launcher now keeps ReelRelay running in the background. The
   desktop shortcut opens a console that streams the server log and live
   requests, with no "press Enter" prompt; closing that window leaves the app
-  running. Shortcut setup also creates a **Stop ReelRelay** icon (or run
-  `run-reelrelay.bat -Stop`) that shuts the background server down.
+  running. Shortcut setup creates only the **ReelRelay** start icon; its old
+  **Stop ReelRelay** icon is removed, and `scripts\run-reelrelay.bat -Stop`
+  still shuts the background server down.
 - Shape changes now redraw the photo itself. The web carousel and Images rows,
   and the Android preview strip and rows, reshape to the selected output aspect
   ratio and centre-crop like an editor's crop preview, instead of only changing
@@ -290,9 +291,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   C compiler to install.
 - README rewritten for developers: architecture, request lifecycle, API,
   testing, contribution workflow and troubleshooting.
+- Windows helpers moved into `scripts/`: `run-reelrelay.bat`/`.ps1`,
+  `create-desktop-shortcut.bat`/`.ps1` and `health_check.py`. The project root
+  now holds only the app, its packages, docs and dependency files. The launcher
+  resolves the project directory from its new location, so it still creates or
+  reuses `.venv` and runs from any working directory.
 
 ### Fixed
 
+- The offline test suite no longer assumes ffmpeg is installed. The Facebook
+  audio-extraction test now opts into the synthetic ffmpeg fixture like its
+  neighbours, so the CI matrix (which installs no ffmpeg) passes on every
+  Python and OS combination.
 - Synchronized `.lrc` files can no longer inherit a stale compressed timeline.
   The lyrics cache now stores words only and its key carries a timing version, so
   an in-process result from an older build cannot pin 68 lines to a 60-second

@@ -36,7 +36,7 @@ the platform's CDN or piped from ffmpeg's stdout directly into the HTTP
 response. The only lasting file is the ordinary browser download chosen by the
 user.
 
-**Version:** 3.13.0 · **Status:** actively maintained · **License:** MIT
+**Version:** web 3.12.6 · Android 3.13.0 · **Status:** actively maintained · **License:** MIT
 
 <p align="center">
   <img src="docs/screenshot.png" alt="ReelRelay landing page showing the search box, 8K badge and example videos" width="100%">
@@ -66,7 +66,7 @@ user.
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
 | One-click start | Windows launcher and desktop-shortcut creator, with automatic dependency setup |
-| Offline tests | 284 tests with synthetic yt-dlp payloads and a fake HTTP origin |
+| Offline tests | 298 tests with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
 
@@ -178,13 +178,17 @@ flowchart LR
 ├── main.py                     # FastAPI application and routes
 ├── core/
 │   ├── accelerator.py          # Parallel-range download proxy
+│   ├── ai_lyrics.py            # Optional Groq transcription and tag suggestions
 │   ├── config.py               # Environment + binary discovery
 │   ├── cover.py                # Thumbnail → JPEG
 │   ├── download.py             # Plan building and execution
 │   ├── examples.py             # Curated landing-page videos
 │   ├── id3.py                  # ID3v2.3 writer
+│   ├── imagesize.py            # Dependency-free image header reader
+│   ├── lyrics.py               # Description and LRCLIB lookups
 │   ├── progress.py             # In-memory progress registry
 │   ├── streaming.py            # Relay and ffmpeg pipelines
+│   ├── subtitles.py            # Caption selection and SRT/VTT conversion
 │   ├── utils.py                # Formatting and filename helpers
 │   └── ytdlp.py                # Extraction, validation, format catalogs
 ├── templates/                  # Jinja2 pages
@@ -192,12 +196,14 @@ flowchart LR
 ├── docs/                       # README screenshots
 ├── android/                    # Standalone Kotlin app (bundled yt-dlp + ffmpeg)
 ├── tests/                      # Offline pytest suite
+├── scripts/                    # Windows launchers and helper commands
+│   ├── run-reelrelay.bat/.ps1  # Start, reuse or stop the local server
+│   ├── create-desktop-shortcut.bat/.ps1
+│   └── health_check.py         # CLI health probe
 ├── .github/                    # CI, Dependabot, issue and PR templates
-├── run-reelrelay.bat / .ps1    # Windows launcher
-├── create-desktop-shortcut.*   # Windows shortcut creator
-├── health_check.py             # CLI health probe
 ├── requirements.txt            # Runtime dependencies
 ├── requirements-dev.txt        # Runtime + test dependencies
+├── pytest.ini                  # Offline test configuration
 ├── .env.example                # Documented configuration
 ├── CONTRIBUTING.md
 ├── SECURITY.md
@@ -210,16 +216,15 @@ flowchart LR
 
 ### Windows: one click
 
-1. Double-click `create-desktop-shortcut.bat`. It creates **ReelRelay** and
-   **Stop ReelRelay** icons on your desktop.
+1. Double-click `scripts\create-desktop-shortcut.bat`. It creates a
+   **ReelRelay** icon on your desktop.
 2. Double-click the **ReelRelay** icon on your desktop.
 3. The launcher creates or rebuilds `.venv`, installs dependencies, starts the
    server in the background, and opens the browser.
 
 A console window streams the server log and live requests. You can close it
-without stopping ReelRelay; the app keeps running in the background. Use the
-**Stop ReelRelay** desktop icon (or `run-reelrelay.bat -Stop`) when you want to
-shut it down.
+without stopping ReelRelay; the app keeps running in the background. To shut it
+down, run `scripts\run-reelrelay.bat -Stop` from a terminal.
 
 ### Manual setup: Windows
 
@@ -253,7 +258,7 @@ curl http://127.0.0.1:8080/health
 ```
 
 ```powershell
-.\.venv\Scripts\python.exe health_check.py
+.\.venv\Scripts\python.exe scripts\health_check.py
 ```
 
 A healthy response includes `"status": "healthy"`, the yt-dlp version, the
@@ -302,7 +307,12 @@ are optional; `python-dotenv` loads `.env` automatically at startup.
 | `REELRELAY_AI_LYRICS` | `true` | Master switch for the AI options; they also need a Groq key and ffmpeg. |
 | `GROQ_WHISPER_MODEL` | `whisper-large-v3` | Groq speech-to-text model used for AI lyrics. |
 | `GROQ_TEXT_MODEL` | `openai/gpt-oss-20b` | Groq text model used for description and transcript formatting. |
-| `GROQ_MAX_AUDIO_SECONDS` | `600` | Hard limit for AI transcription (30–600 seconds). |
+| `GROQ_MAX_AUDIO_SECONDS` | `600` | Hard limit for AI transcription (30-600 seconds). |
+| `GROQ_TIMEOUT` | `180` | Seconds to wait for a text request (30-600). |
+| `GROQ_AUDIO_TIMEOUT` | `240` | Seconds to wait for a transcription request (30-900). |
+| `AI_LYRICS_CACHE_TTL` | `21600` | Seconds an AI lyrics or tags result is reused. |
+| `AI_LYRICS_CACHE_SIZE` | `256` | Maximum cached AI results. |
+| `GROQ_BASE_URL` | Groq's OpenAI-compatible URL | Override only for a compatible endpoint or proxy. |
 | `YTDLP_COOKIES_FILE` | — | Path to a Netscape `cookies.txt` for your own account. |
 | `YTDLP_PROXY` | — | Proxy used by yt-dlp, e.g. `http://user:pass@host:8080`. |
 | `FFMPEG_BINARY` | auto | Explicit ffmpeg path. |
@@ -827,7 +837,7 @@ and pull-request checklist.
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | `Python was not found` | Python missing from `PATH` | Install Python 3.11+, tick **Add Python to PATH**, reopen the terminal. |
-| Launcher closes immediately | Startup error | Run `run-reelrelay.bat` from a terminal to see the traceback. |
+| Launcher closes immediately | Startup error | Run `scripts\run-reelrelay.bat` from a terminal to see the traceback. |
 | Browser does not open | Port busy or slow start | Open `http://127.0.0.1:8080` manually; the launcher prints the chosen port. |
 | `ffmpeg was not found` | Binary missing | Install ffmpeg and restart the app. |
 | `Failed building wheel for pydantic-core` / `httptools` | A free-threaded (`3.13t`) or unsupported Python build has no prebuilt wheels | Install a standard Python 3.11–3.15 build, delete `.venv`, and start the launcher again. |
@@ -843,7 +853,7 @@ and pull-request checklist.
 Capture a diagnostic snapshot while the app is running:
 
 ```bash
-python health_check.py
+python scripts\health_check.py
 ```
 
 ## Privacy and security

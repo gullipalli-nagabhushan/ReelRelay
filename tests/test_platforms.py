@@ -180,7 +180,7 @@ def test_facebook_opaque_progressive_files_are_offered(
     assert plan.filename.endswith("[720p].mp4")
 
 
-def test_facebook_opaque_progressive_can_extract_audio() -> None:
+def test_facebook_opaque_progressive_can_extract_audio(ffmpeg_enabled: None) -> None:
     plan = build_plan(opaque_facebook_info(), kind="audio", profile="mp3_320")
 
     assert plan.mode == "audio"

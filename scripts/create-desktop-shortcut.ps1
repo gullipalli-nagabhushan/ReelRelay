@@ -1,10 +1,11 @@
-# Creates ReelRelay shortcuts on your desktop.
-# Run this once. After that, double-click the ReelRelay icon to start the app,
-# or the Stop ReelRelay icon to shut down the background server.
+# Creates the ReelRelay shortcut on your desktop.
+# Run this once. After that, double-click the ReelRelay icon to start the app.
 
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Launcher = Join-Path $Root 'run-reelrelay.bat'
+# This script lives in scripts/; the project itself is one level up.
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root = Split-Path -Parent $ScriptDir
+$Launcher = Join-Path $ScriptDir 'run-reelrelay.bat'
 $Icon = Join-Path $Root 'static\img\reelrelay.ico'
 
 Write-Host ""
@@ -42,21 +43,25 @@ try {
     }
 
     $StartPath = Join-Path $Desktop 'ReelRelay.lnk'
-    $StopPath = Join-Path $Desktop 'Stop ReelRelay.lnk'
-
     New-LauncherShortcut $StartPath '' 'Start ReelRelay and open it in your browser'
-    New-LauncherShortcut $StopPath '-Stop' 'Stop the ReelRelay server running in the background'
 
-    Write-Host "  Done. Two icons are now on your desktop:" -ForegroundColor Green
+    # Older versions created a second "Stop ReelRelay" icon. Remove it so the
+    # desktop only has the start shortcut; stopping is still available with
+    # `scripts\run-reelrelay.bat -Stop`.
+    $OldStopPath = Join-Path $Desktop 'Stop ReelRelay.lnk'
+    if (Test-Path -LiteralPath $OldStopPath) {
+        Remove-Item -LiteralPath $OldStopPath -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host "  Done. ReelRelay is now on your desktop:" -ForegroundColor Green
     Write-Host "  $StartPath"
-    Write-Host "  $StopPath"
     Write-Host ""
     Write-Host "  Double-click ReelRelay whenever you want to download something."
-    Write-Host "  It keeps running after the launcher window closes; use Stop ReelRelay"
-    Write-Host "  to shut it down."
+    Write-Host "  It keeps running after the launcher window closes."
+    Write-Host "  To stop it, run scripts\run-reelrelay.bat -Stop."
     Write-Host "  The first launch may take a minute while Python packages install."
 } catch {
-    Write-Host "  ERROR: The shortcuts could not be created: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "  ERROR: The shortcut could not be created: $($_.Exception.Message)" -ForegroundColor Red
     Read-Host "  Press Enter to close"
     exit 1
 }

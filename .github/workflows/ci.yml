@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           $failed = $false
-          foreach ($file in @('run-reelrelay.ps1', 'create-desktop-shortcut.ps1')) {
+          foreach ($file in @('scripts/run-reelrelay.ps1', 'scripts/create-desktop-shortcut.ps1')) {
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile(
               (Join-Path $PWD $file), [ref]$null, [ref]$errors

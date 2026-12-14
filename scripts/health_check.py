@@ -2,7 +2,7 @@
 """Ping the health endpoint of a running ReelRelay instance.
 
 Usage:
-    python health_check.py [http://127.0.0.1:8080/health]
+    python scripts/health_check.py [http://127.0.0.1:8080/health]
 """
 
 from __future__ import annotations

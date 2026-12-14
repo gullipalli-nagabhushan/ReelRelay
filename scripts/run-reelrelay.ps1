@@ -11,7 +11,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+# The launcher lives in scripts/; the project itself is one level up.
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root = Split-Path -Parent $ScriptDir
 Set-Location -LiteralPath $Root
 
 $StateFile = Join-Path $Root '.reelrelay-state.json'
@@ -103,7 +105,7 @@ function Show-LiveLog {
 }
 
 # --------------------------------------------------------------------------- #
-# Stop a background copy (used by the "Stop ReelRelay" desktop shortcut)
+# Stop a background copy started by this launcher (`-Stop`)
 # --------------------------------------------------------------------------- #
 
 if ($Stop) {
@@ -366,8 +368,8 @@ if (-not $NoBrowser) {
 Write-Host ""
 Write-Step "ReelRelay is running at $Url"
 Write-Step 'It keeps running after you close this window.'
-Write-Step 'To stop it, use the Stop ReelRelay desktop shortcut or run:'
-Write-Host "    `"$Root\run-reelrelay.bat`" -Stop" -ForegroundColor DarkGray
+Write-Step 'To stop it, run:'
+Write-Host "    `"$ScriptDir\run-reelrelay.bat`" -Stop" -ForegroundColor DarkGray
 Write-Host ""
 
 if (-not $NoFollow) { Show-LiveLog }
