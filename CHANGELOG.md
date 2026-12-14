@@ -249,6 +249,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The web header now uses the ReelRelay app mark — the pink tile with a white
+  play triangle — instead of a broadcast-pin glyph, so the in-page logo matches
+  the favicon, the Android launcher icon and the desktop shortcut.
 - The web app now reports version 3.13.0, matching the Android package, so
   `/health`, the footer and the cache-busting fallback agree across both apps.
 - Android loses the verbose helper paragraphs on the home and Settings screens;
