@@ -65,7 +65,7 @@ user.
 | Resilient relay | Resumes truncated CDN connections with HTTP `Range` requests (bounded retries) |
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
-| One-click start | Windows launcher and desktop-shortcut creator, with automatic dependency setup |
+| One-click start | Windows launcher and desktop-shortcut creator with automatic dependency setup; closing its console stops the server |
 | Offline tests | 298 tests with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
@@ -197,7 +197,7 @@ flowchart LR
 ├── android/                    # Standalone Kotlin app (bundled yt-dlp + ffmpeg)
 ├── tests/                      # Offline pytest suite
 ├── scripts/                    # Windows launchers and helper commands
-│   ├── run-reelrelay.bat/.ps1  # Start, reuse or stop the local server
+│   ├── run-reelrelay.bat/.ps1  # Start or reuse the local server
 │   ├── create-desktop-shortcut.bat/.ps1
 │   └── health_check.py         # CLI health probe
 ├── .github/                    # CI, Dependabot, issue and PR templates
@@ -220,11 +220,10 @@ flowchart LR
    **ReelRelay** icon on your desktop.
 2. Double-click the **ReelRelay** icon on your desktop.
 3. The launcher creates or rebuilds `.venv`, installs dependencies, starts the
-   server in the background, and opens the browser.
+   server in a console window, and opens the browser.
 
-A console window streams the server log and live requests. You can close it
-without stopping ReelRelay; the app keeps running in the background. To shut it
-down, run `scripts\run-reelrelay.bat -Stop` from a terminal.
+A console window runs the server and streams requests. Keep it open while you
+use the app; closing that window or pressing Ctrl+C stops ReelRelay.
 
 ### Manual setup: Windows
 

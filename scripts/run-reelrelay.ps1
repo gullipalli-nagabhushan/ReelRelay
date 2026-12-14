@@ -1,13 +1,11 @@
 # ReelRelay launcher for Windows.
-# Starts the local app in the background, then opens it in your default browser.
-# This window shows the address and status; closing it leaves ReelRelay running.
+# Starts the local app in this console and opens it in your default browser.
+# Closing this window or pressing Ctrl+C stops the server.
 
 [CmdletBinding()]
 param(
     [int]$Port = 8080,
-    [switch]$NoBrowser,
-    [switch]$NoFollow,
-    [switch]$Stop
+    [switch]$NoBrowser
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,10 +13,6 @@ $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Root = Split-Path -Parent $ScriptDir
 Set-Location -LiteralPath $Root
-
-$StateFile = Join-Path $Root '.reelrelay-state.json'
-$LogFile = Join-Path $Root '.reelrelay-server.log'
-$OutLogFile = Join-Path $Root '.reelrelay-server.out.log'
 
 function Write-Step([string]$Message) {
     Write-Host "  $Message" -ForegroundColor Cyan
@@ -62,78 +56,8 @@ function Test-PortBusy([int]$Candidate) {
     }
 }
 
-function Get-PortOwner([int]$Candidate) {
-    try {
-        $Connection = Get-NetTCPConnection -LocalPort $Candidate -State Listen -ErrorAction Stop |
-            Select-Object -First 1
-        if ($Connection) { return [int]$Connection.OwningProcess }
-    } catch {
-        # Older systems without Get-NetTCPConnection fall through.
-    }
-    return $null
-}
-
-function Read-LauncherState {
-    if (-not (Test-Path -LiteralPath $StateFile)) { return $null }
-    try {
-        return (Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json)
-    } catch {
-        return $null
-    }
-}
-
-function Stop-BackgroundServer([int]$ProcessId) {
-    # The server runs under a hidden cmd.exe, so /T also stops Python.
-    & "$env:SystemRoot\System32\taskkill.exe" /PID $ProcessId /T /F *> $null
-}
-
-function Show-LiveLog {
-    # Streams new lines as the server writes them. Closing this window or
-    # pressing Ctrl+C only stops the viewer; the background app keeps running.
-    if (-not (Test-Path -LiteralPath $LogFile)) {
-        Write-Host '  No log file is available for this instance.' -ForegroundColor DarkGray
-        return
-    }
-
-    Write-Host '  Recent server output:' -ForegroundColor DarkGray
-    Get-Content -LiteralPath $LogFile -Tail 6 -ErrorAction SilentlyContinue |
-        ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
-    Write-Host ""
-    Write-Host '  Streaming live requests below. Close this window anytime; ReelRelay keeps running.' -ForegroundColor DarkGray
-    Write-Host ""
-    Get-Content -LiteralPath $LogFile -Wait -Tail 0
-}
-
-# --------------------------------------------------------------------------- #
-# Stop a background copy started by this launcher (`-Stop`)
-# --------------------------------------------------------------------------- #
-
-if ($Stop) {
-    $State = Read-LauncherState
-    $TargetProcess = 0
-    if ($State -and $State.pid) { $TargetProcess = [int]$State.pid }
-    if ($TargetProcess -le 0) {
-        $Existing = Get-ReelRelayUrl 8080
-        if ($Existing) { $TargetProcess = Get-PortOwner 8080 }
-    }
-
-    if ($TargetProcess -and $TargetProcess -gt 0) {
-        Write-Step "Stopping ReelRelay (process $TargetProcess)..."
-        Stop-BackgroundServer $TargetProcess
-        Remove-Item -LiteralPath $StateFile -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 600
-        Write-Step 'ReelRelay has stopped.'
-    } else {
-        Write-Step 'ReelRelay is not running.'
-    }
-
-    # Keep the confirmation visible for a moment, then close without a prompt.
-    Start-Sleep -Seconds 2
-    exit 0
-}
-
 try {
-    $Host.UI.RawUI.WindowTitle = 'ReelRelay - running in the background'
+    $Host.UI.RawUI.WindowTitle = 'ReelRelay - close this window to stop'
 } catch {
     # Window title is cosmetic; ignore failures in unusual consoles.
 }
@@ -280,20 +204,18 @@ if (-not $Ffmpeg) {
 # 4. Reuse a running copy, otherwise pick a free port
 # --------------------------------------------------------------------------- #
 
-$State = Read-LauncherState
+# Look for a server that is already running (for example from another
+# terminal). A second window only opens the browser; it does not own a server.
 $Existing = $null
-if ($State -and $State.port) {
-    $Existing = Get-ReelRelayUrl ([int]$State.port)
-}
-if (-not $Existing) {
-    $Existing = Get-ReelRelayUrl 8080
+for ($CandidatePort = 8080; $CandidatePort -le 8099; $CandidatePort++) {
+    $Existing = Get-ReelRelayUrl $CandidatePort
+    if ($Existing) { break }
 }
 
 if ($Existing) {
-    Write-Step 'ReelRelay is already running. Opening it in your browser...'
+    Write-Step "ReelRelay is already running at $Existing"
     if (-not $NoBrowser) { Start-Process $Existing }
-    Write-Host ""
-    if (-not $NoFollow) { Show-LiveLog }
+    Write-Step 'Close this extra window; the window that started the server stops it.'
     exit 0
 }
 
@@ -310,66 +232,45 @@ if (Test-PortBusy $Port) {
 $Url = "http://127.0.0.1:$Port/"
 
 # --------------------------------------------------------------------------- #
-# 5. Start the server in the background, then open the browser
+# 5. Run the server in this console and open the browser when it is ready
 # --------------------------------------------------------------------------- #
 
 Write-Step "Starting ReelRelay at $Url"
-Write-Step 'The server keeps running after this window is closed.'
-
-Remove-Item -LiteralPath $LogFile -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $OutLogFile -ErrorAction SilentlyContinue
-
-# A tiny cmd wrapper gives the server its own hidden console and combines
-# stdout and stderr in one log. Because it is detached, closing this launcher
-# window does not stop the app; taskkill /T stops cmd.exe and Python together.
-$Runner = Join-Path $env:TEMP 'reelrelay-background.cmd'
-$RunnerLines = @(
-    '@echo off',
-    "`"$Python`" -m uvicorn main:app --host 127.0.0.1 --port $Port >> `"$LogFile`" 2>&1"
-)
-Set-Content -LiteralPath $Runner -Value $RunnerLines -Encoding ASCII
-
-$Server = Start-Process -FilePath $Runner -WorkingDirectory $Root -WindowStyle Hidden -PassThru
-@{ pid = $Server.Id; port = $Port } | ConvertTo-Json |
-    Set-Content -LiteralPath $StateFile -Encoding ASCII
-
-$Healthy = $false
-for ($i = 0; $i -lt 120; $i++) {
-    if ($Server.HasExited) { break }
-    try {
-        $Health = Invoke-RestMethod -Uri ($Url + 'health') -TimeoutSec 2
-        if ($Health.app -eq 'ReelRelay') {
-            $Healthy = $true
-            break
-        }
-    } catch {
-        # The app is still starting.
-    }
-    Start-Sleep -Milliseconds 500
-}
-
-if (-not $Healthy) {
-    if ($Server.HasExited) {
-        if (Test-Path -LiteralPath $LogFile) {
-            Write-Host ""
-            Get-Content -LiteralPath $LogFile -Tail 12 |
-                ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
-        }
-        Remove-Item -LiteralPath $StateFile -ErrorAction SilentlyContinue
-        Fail "ReelRelay could not start. See $LogFile."
-    }
-    Write-Warn "ReelRelay is taking longer than usual. Check $LogFile if the page does not load."
-}
+Write-Step 'Close this window or press Ctrl+C to stop it.'
+Write-Host ""
 
 if (-not $NoBrowser) {
-    Start-Process $Url
+    # Wait for /health in a short-lived job so the browser opens only once the
+    # server really answers. Uvicorn itself stays in the foreground below.
+    $null = Start-Job -ScriptBlock {
+        param($Address)
+        for ($i = 0; $i -lt 120; $i++) {
+            try {
+                $Health = Invoke-RestMethod -Uri ($Address + 'health') -TimeoutSec 1
+                if ($Health.app -eq 'ReelRelay') {
+                    Start-Process $Address
+                    return
+                }
+            } catch {
+                # The app is still starting.
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    } -ArgumentList $Url
 }
 
-Write-Host ""
-Write-Step "ReelRelay is running at $Url"
-Write-Step 'It keeps running after you close this window.'
-Write-Step 'To stop it, run:'
-Write-Host "    `"$ScriptDir\run-reelrelay.bat`" -Stop" -ForegroundColor DarkGray
-Write-Host ""
+# Uvicorn owns this console until it exits. Closing the window ends it with
+# the console; Ctrl+C asks it to shut down cleanly.
+$Previous = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $Python -m uvicorn main:app --host 127.0.0.1 --port $Port
+$ExitCode = $LASTEXITCODE
+$ErrorActionPreference = $Previous
 
-if (-not $NoFollow) { Show-LiveLog }
+# Ctrl+C surfaces as STATUS_CONTROL_C_EXIT; treat that as a clean stop so the
+# .bat wrapper does not pause on an intentional shutdown.
+if ($ExitCode -eq -1073741510 -or $ExitCode -eq 3221225786) { $ExitCode = 0 }
+
+Write-Host ""
+Write-Step 'ReelRelay has stopped.'
+exit $ExitCode

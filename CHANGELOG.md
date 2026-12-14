@@ -28,12 +28,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   downloads and subtitles for video downloads, never mixed together. After a
   transfer finishes, explicit **Save .lrc** and **Save subtitle** buttons remain
   available in case the browser blocks the automatic companion download.
-- The Windows launcher now keeps ReelRelay running in the background. The
-  desktop shortcut opens a console that streams the server log and live
-  requests, with no "press Enter" prompt; closing that window leaves the app
-  running. Shortcut setup creates only the **ReelRelay** start icon; its old
-  **Stop ReelRelay** icon is removed, and `scripts\run-reelrelay.bat -Stop`
-  still shuts the background server down.
+- The Windows launcher now runs ReelRelay in its own console window. The
+  desktop shortcut opens that console, the server log and live requests appear
+  inline, and closing the window or pressing Ctrl+C stops the app. Starting the
+  shortcut again while a copy is running only reopens the browser. Shortcut
+  setup creates only the **ReelRelay** start icon; the old **Stop ReelRelay**
+  icon and the `-Stop` background control are gone.
 - Shape changes now redraw the photo itself. The web carousel and Images rows,
   and the Android preview strip and rows, reshape to the selected output aspect
   ratio and centre-crop like an editor's crop preview, instead of only changing

@@ -45,9 +45,8 @@ try {
     $StartPath = Join-Path $Desktop 'ReelRelay.lnk'
     New-LauncherShortcut $StartPath '' 'Start ReelRelay and open it in your browser'
 
-    # Older versions created a second "Stop ReelRelay" icon. Remove it so the
-    # desktop only has the start shortcut; stopping is still available with
-    # `scripts\run-reelrelay.bat -Stop`.
+    # Older versions created a second "Stop ReelRelay" icon. Remove it; the app
+    # now stops when the terminal window that runs it is closed.
     $OldStopPath = Join-Path $Desktop 'Stop ReelRelay.lnk'
     if (Test-Path -LiteralPath $OldStopPath) {
         Remove-Item -LiteralPath $OldStopPath -Force -ErrorAction SilentlyContinue
@@ -57,8 +56,8 @@ try {
     Write-Host "  $StartPath"
     Write-Host ""
     Write-Host "  Double-click ReelRelay whenever you want to download something."
-    Write-Host "  It keeps running after the launcher window closes."
-    Write-Host "  To stop it, run scripts\run-reelrelay.bat -Stop."
+    Write-Host "  Keep its black window open while you use the app."
+    Write-Host "  Close that window or press Ctrl+C to stop ReelRelay."
     Write-Host "  The first launch may take a minute while Python packages install."
 } catch {
     Write-Host "  ERROR: The shortcut could not be created: $($_.Exception.Message)" -ForegroundColor Red
