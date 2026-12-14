@@ -249,6 +249,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The web app now reports version 3.13.0, matching the Android package, so
+  `/health`, the footer and the cache-busting fallback agree across both apps.
 - Android loses the verbose helper paragraphs on the home and Settings screens;
   the status dock and the controls now carry the guidance instead.
 - The Android sign-in screen now has a large platform title, a visible **Close**
