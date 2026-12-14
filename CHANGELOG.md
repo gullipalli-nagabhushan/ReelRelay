@@ -270,7 +270,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   field width instead of being clipped.
 - The Android status dock now teaches the flow: **Paste. Preview. Keep.** when
   idle, a short state-specific tip, and on a finished save it names the actual
-  folder plus an **Open Settings** action for changing it.
+  folder plus an **Open Settings** action for changing it. A finished save also
+  pops a small green check into the dock with a subtle confirmation haptic, and
+  the completed progress bar gives way to that check.
 - The Android launcher icon now matches the web app icon: the red-to-orange
   gradient tile with the white play triangle. The extra plug-like mark under the
   play button is gone.

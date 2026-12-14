@@ -48,6 +48,7 @@
     <string name="dock_guidance_choose">Pick Video, Audio or Images, then a quality. Companion files are optional.</string>
     <string name="clear_url">Clear link</string>
     <string name="dock_open_settings">Open Settings</string>
+    <string name="dock_saved_check">Saved</string>
     <string name="settings_appearance_title">Photos &amp; playlists</string>
     <string name="settings_carousel_hint">Image carousel size</string>
     <string name="carousel_compact">Compact · more slides</string>

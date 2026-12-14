@@ -8,9 +8,11 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
@@ -64,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     private var lastProgress = -1
     private var lastPercentText = ""
     private var lastStatusText = ""
+    private var lastCompletedCount = -1
     private var selectedTab = TAB_VIDEO
     private var suppressTabCallback = false
     private var suppressCoverShape = false
@@ -900,7 +903,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateActionBar(state: MainUiState) {
-        val showProgress = state.downloading || state.progress >= 100
+        val completed = !state.downloading && state.completedKeys.isNotEmpty() && state.error == null
+        val showProgress = (state.downloading || state.progress >= 100) && !completed
         binding.downloadProgress.isVisible = showProgress
         binding.downloadProgress.isIndeterminate = state.indeterminate
         if (state.progress != lastProgress) {
@@ -914,6 +918,20 @@ class MainActivity : AppCompatActivity() {
             binding.progressPercent.text = percentText
         }
 
+        val completedCount = state.completedKeys.size
+        val justSaved = completed && lastCompletedCount >= 0 && completedCount > lastCompletedCount
+        lastCompletedCount = completedCount
+        if (completed) {
+            binding.dockCheck.isVisible = true
+            if (justSaved) celebrateSave()
+        } else {
+            binding.dockCheck.animate().cancel()
+            binding.dockCheck.alpha = 1f
+            binding.dockCheck.scaleX = 1f
+            binding.dockCheck.scaleY = 1f
+            binding.dockCheck.isVisible = false
+        }
+
         val status = state.status.ifBlank {
             when {
                 state.downloading -> getString(R.string.downloading)
@@ -925,7 +943,6 @@ class MainActivity : AppCompatActivity() {
             lastStatusText = status
             binding.statusText.text = status
         }
-        val completed = !state.downloading && state.completedKeys.isNotEmpty() && state.error == null
         val failed = state.error != null
         binding.statusText.setTextColor(
             ContextCompat.getColor(
@@ -962,6 +979,27 @@ class MainActivity : AppCompatActivity() {
         binding.dockSettingsButton.isVisible =
             !state.downloading && (completed || state.engineError != null)
         binding.urlLayout.isEnabled = !state.downloading
+    }
+
+    /** A small check pop and a confirmation tick when a save finishes. */
+    private fun celebrateSave() {
+        binding.dockCheck.animate().cancel()
+        binding.dockCheck.alpha = 0f
+        binding.dockCheck.scaleX = 0.6f
+        binding.dockCheck.scaleY = 0.6f
+        binding.dockCheck.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(240L)
+            .setInterpolator(OvershootInterpolator(1.6f))
+            .start()
+        val feedback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.VIRTUAL_KEY
+        }
+        binding.actionBar.performHapticFeedback(feedback)
     }
 
     /** Fixed, state-driven guidance. No network or model call is involved. */
