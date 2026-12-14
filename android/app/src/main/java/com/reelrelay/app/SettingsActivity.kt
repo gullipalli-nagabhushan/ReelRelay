@@ -64,11 +64,6 @@ class SettingsActivity : AppCompatActivity() {
     private var suppressAppearance = false
     private var groqToken = 0
 
-    private val openCookies =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) importCookies(uri)
-        }
-
     private val chooseDownloadsFolder =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri == null) return@registerForActivityResult
@@ -304,9 +299,6 @@ class SettingsActivity : AppCompatActivity() {
         binding.loginFacebook.setOnClickListener {
             startLogin(LoginActivity.PLATFORM_FACEBOOK)
         }
-        binding.cookiesImport.setOnClickListener {
-            openCookies.launch(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"))
-        }
         binding.clearInstagram.setOnClickListener {
             CookieStore.clear(this, CookieStore.PLATFORM_INSTAGRAM)
             refreshCookies()
@@ -339,7 +331,6 @@ class SettingsActivity : AppCompatActivity() {
         )
         binding.clearInstagram.isVisible = instagram
         binding.clearFacebook.isVisible = facebook
-        binding.cookiesImport.isVisible = true
         showSessionStatus(binding.instagramStatus, instagram)
         showSessionStatus(binding.facebookStatus, facebook)
     }
@@ -352,20 +343,6 @@ class SettingsActivity : AppCompatActivity() {
         view.setTextColor(
             ContextCompat.getColor(this, if (signedIn) R.color.rr_green else R.color.rr_muted)
         )
-    }
-
-    private fun importCookies(uri: Uri) {
-        lifecycleScope.launch {
-            val count = withContext(Dispatchers.IO) {
-                runCatching { CookieStore.import(this@SettingsActivity, uri) }.getOrNull()
-            }
-            if (count == null) {
-                toast("That file is not a Netscape cookies.txt.")
-            } else {
-                refreshCookies()
-                toast(getString(R.string.settings_cookies_imported, count))
-            }
-        }
     }
 
     private fun showStatus(message: String) {

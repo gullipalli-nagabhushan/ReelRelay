@@ -414,6 +414,7 @@
                             android:orientation="horizontal">
 
                             <TextView
+                                android:id="@+id/extrasTitle"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
@@ -472,6 +473,15 @@
                             android:textColor="@color/rr_text_soft"
                             android:textSize="12sp" />
 
+                        <TextView
+                            android:id="@+id/subtitlesNotFound"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingStart="2dp"
+                            android:text="@string/subtitles_not_found"
+                            android:textColor="@color/rr_muted"
+                            android:textSize="11sp"
+                            android:visibility="gone" />
 
                         <LinearLayout
                             android:id="@+id/subtitleOptions"
@@ -832,7 +842,7 @@
         android:layout_gravity="bottom"
         android:layout_marginStart="12dp"
         android:layout_marginEnd="12dp"
-        android:layout_marginBottom="10dp"
+        android:layout_marginBottom="4dp"
         app:cardBackgroundColor="@color/rr_surface_high"
         app:cardCornerRadius="22dp"
         app:cardElevation="16dp"
@@ -894,48 +904,14 @@
                 app:trackCornerRadius="4dp"
                 app:trackThickness="6dp" />
 
-            <LinearLayout
-                android:id="@+id/panelToggleRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:background="?attr/selectableItemBackground"
-                android:gravity="center_vertical"
-                android:minHeight="36dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/guidanceText"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:lineSpacingExtra="1dp"
-                    android:textColor="@color/rr_muted"
-                    android:textSize="11sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/panelToggle"
-                    style="@style/Widget.Material3.Button.TextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:text="@string/dock_more"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
             <TextView
-                android:id="@+id/panelDetails"
+                android:id="@+id/guidanceText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:background="@drawable/bg_extras_panel"
-                android:lineSpacingExtra="2dp"
-                android:padding="10dp"
-                android:textColor="@color/rr_text_soft"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                android:layout_marginTop="4dp"
+                android:lineSpacingExtra="1dp"
+                android:textColor="@color/rr_muted"
+                android:textSize="11sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/cancelButton"

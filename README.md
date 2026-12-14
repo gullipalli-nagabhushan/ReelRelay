@@ -54,11 +54,11 @@ user.
 | Metadata | Title, artist, album, composer, genre, year and track, editable before download |
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
 | Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar beside audio downloads. A saved `.lrc` spells non-Latin lyrics phonetically in English letters without translating them, and the Android save reports a plain result for no lyrics, a missing or rejected key, a busy service or an offline connection |
-| Subtitles | Manual and auto-generated captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads |
+| Subtitles | Manual and auto-generated YouTube captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads. No AI is used, and the video tab says when no subtitles exist |
 | Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
 | Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and a user-chosen save folder (MediaStore by default) |
-| Android status dock | An always-visible bottom panel shows download progress and short, fixed guidance that follows the current state; tap it for one more line of help. No network or AI call is involved |
+| Android status dock | An always-visible bottom panel shows download progress and a short, fixed guidance line that follows the current state. No network or AI call is involved |
 | Honest status lights | The home dot is green only after yt-dlp and ffmpeg really start. The Groq dot is green only after a lightweight models request proves the saved key can make requests, with separate states for a rejected key, a busy service and no connection |
 | Zero storage | Relay or ffmpeg pipe; no media cache or downloads folder. Sidecars exist only in the browser's own downloads. Opt-in AI lyrics briefly use a temp sample that is deleted immediately. |
 | Fast high-res | Parallel-range accelerator feeds ffmpeg over up to 12 connections, staying in memory |
@@ -582,7 +582,7 @@ reaches the browser.
   Android app follows the same rule for a saved `.lrc`, using the Groq key
   stored in Settings only when that explicit save is requested; embedded tags
   keep the original script on both platforms.
-- **Fill song tags with AI** reads only the description. It applies the song's
+- **Fill Tags (Groq)** reads only the description. It applies the song's
   own title (never the video title), album/movie, composer, artists, publisher,
   copyright, year and genre, but only when the value is explicitly present
   (genre may be a clearly marked inference). Song facts from the description
@@ -668,9 +668,8 @@ extraction, merging and audio conversion all run on the phone.
   captures the resulting cookies from an in-app WebView, keeping them in
   private storage for both extraction and download. Instagram and Facebook have
   separate jars, so signing in to one never disturbs the other, and each gets
-  its own **Clear** button while a saved session turns its login button into
-  **Refresh**. A fallback `cookies.txt` import stays on the Settings screen.
-  Failures caused by login requirements, rate limits or region locks are
+  its own **Sign out** action while a saved session turns its login button into
+  **Refresh**. Failures caused by login requirements, rate limits or region locks are
   explained in plain language instead of a raw yt-dlp traceback.
 - A **Settings** screen mirrors the desktop environment as dropdowns: maximum
   video height, parallel downloads on/off, connections per file and the adaptive
@@ -686,10 +685,12 @@ extraction, merging and audio conversion all run on the phone.
   the ticked videos; Settings can tick the whole list by default. When **Save
   lyrics** is on for an audio playlist, each entry gets its own `.lrc` lookup
   rather than the playlist title's.
-- The extras card follows the selected tab: **Save lyrics** appears under
-  **Audio** and creates a `.lrc`, while **Save subtitles** appears under
+- The extras card follows the selected tab: **Save lyrics (Groq)** appears under
+  **Audio** and creates a `.lrc`, while **Save YouTube subtitles** appears under
   **Video** and offers the available manual and auto-generated languages plus an
-  **SRT**/**VTT** switch. Sidecars are published to `Downloads/ReelRelay` beside
+  **SRT**/**VTT** switch. Subtitles always come from YouTube's own caption list;
+  Groq is never used for them, and the card says plainly when a video has no
+  subtitles. Sidecars are published to `Downloads/ReelRelay` beside
   the saved media, use the same base name, and honour the filename typed in the
   download dialog. Lyrics are resolved once and used for both the embedded tags
   and the `.lrc` file. Caption tracks are fetched with the page's headers and

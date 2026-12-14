@@ -77,9 +77,7 @@ class MainActivity : AppCompatActivity() {
     private var carouselWidthSetting = "comfortable"
     private var lastGroqStatus: Lyrics.KeyStatus? = null
     private var lastEngineLed = -1
-    private var panelExpanded = false
     private var lastGuidance = ""
-    private var lastDetails = ""
 
     private val storagePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -158,8 +156,6 @@ class MainActivity : AppCompatActivity() {
             if (!suppressPlaylist) viewModel.selectAllPlaylist(checked)
         }
         carouselWidthSetting = SettingsStore.load(this).carouselWidth
-        binding.panelToggleRow.setOnClickListener { togglePanel() }
-        binding.panelToggle.setOnClickListener { togglePanel() }
 
         binding.saveLyricsSwitch.setOnCheckedChangeListener { _, checked ->
             if (!suppressExtras) viewModel.setSaveLyrics(checked)
@@ -470,8 +466,8 @@ class MainActivity : AppCompatActivity() {
         val info = state.info
         val hasCaptions = !info?.captions.isNullOrEmpty()
         val showLyrics = selectedTab == TAB_AUDIO
-        val showSubtitles = selectedTab == TAB_VIDEO && hasCaptions
-        binding.videoSection.isVisible = selectedTab == TAB_VIDEO
+        val videoTab = selectedTab == TAB_VIDEO
+        binding.videoSection.isVisible = videoTab
         binding.audioSection.isVisible = selectedTab == TAB_AUDIO
         binding.imagesSection.isVisible = selectedTab == TAB_IMAGES
         if (selectedTab == TAB_IMAGES) {
@@ -480,13 +476,19 @@ class MainActivity : AppCompatActivity() {
                 sizeCarouselSlides(current.info?.images.orEmpty(), current.imageShape)
             }
         }
-        // Lyrics are an audio companion and subtitles a video companion, so
-        // only the matching option is shown on each tab.
-        binding.extrasSection.isVisible = info != null && (showLyrics || showSubtitles)
+        // Groq only powers audio companions, so the AI light stays out of the
+        // video tab. Subtitles always come from YouTube's own caption list.
+        // When that list is empty, say so instead of hiding the option.
+        binding.extrasSection.isVisible = info != null && (showLyrics || videoTab)
+        binding.extrasTitle.setText(
+            if (showLyrics) R.string.extras_title else R.string.extras_title_video
+        )
         binding.saveLyricsSwitch.isVisible = showLyrics
         binding.fillTagsSwitch.isVisible = showLyrics
-        binding.saveSubtitlesSwitch.isVisible = showSubtitles
-        binding.subtitleOptions.isVisible = showSubtitles && state.saveSubtitles
+        binding.saveSubtitlesSwitch.isVisible = videoTab
+        binding.saveSubtitlesSwitch.isEnabled = hasCaptions
+        binding.subtitlesNotFound.isVisible = videoTab && !hasCaptions
+        binding.subtitleOptions.isVisible = videoTab && hasCaptions && state.saveSubtitles
     }
 
     /**
@@ -565,11 +567,13 @@ class MainActivity : AppCompatActivity() {
         }
         // Green means the saved key was just proved usable with a real
         // request. Grey means no key, amber means busy/offline, rose means
-        // the key was rejected.
+        // the key was rejected. The video tab never shows it: subtitles come
+        // from YouTube, not Groq.
+        val showAi = selectedTab == TAB_AUDIO
+        binding.aiStatusLed.isVisible = showAi
+        binding.aiStatusText.isVisible = showAi
         if (state.groqStatus != lastGroqStatus) {
             lastGroqStatus = state.groqStatus
-            binding.aiStatusLed.isVisible = true
-            binding.aiStatusText.isVisible = true
             binding.aiStatusText.text = getString(
                 when (state.groqStatus) {
                     Lyrics.KeyStatus.READY -> R.string.ai_status_ready
@@ -939,26 +943,8 @@ class MainActivity : AppCompatActivity() {
             lastGuidance = guidance
             binding.guidanceText.text = guidance
         }
-        val details = detailsFor()
-        if (details != lastDetails) {
-            lastDetails = details
-            binding.panelDetails.text = details
-        }
-        binding.panelDetails.isVisible = panelExpanded
-        binding.panelToggle.text = getString(
-            if (panelExpanded) R.string.dock_less else R.string.dock_more
-        )
         binding.cancelButton.isVisible = state.downloading
         binding.urlLayout.isEnabled = !state.downloading
-    }
-
-    /** Tap the dock to reveal one short help line; tap again to hide it. */
-    private fun togglePanel() {
-        panelExpanded = !panelExpanded
-        binding.panelDetails.isVisible = panelExpanded
-        binding.panelToggle.text = getString(
-            if (panelExpanded) R.string.dock_less else R.string.dock_more
-        )
     }
 
     /** Fixed, state-driven guidance. No network or model call is involved. */
@@ -972,11 +958,6 @@ class MainActivity : AppCompatActivity() {
         state.choices.isEmpty() -> getString(R.string.dock_guidance_empty)
         else -> getString(R.string.dock_guidance_choose)
     }
-
-    private fun detailsFor(): String = getString(
-        R.string.dock_details,
-        MediaPublisher.folderLabel(this),
-    )
 
     /** Brings the format list into view when a download starts. */
     private fun scrollToProgress() {

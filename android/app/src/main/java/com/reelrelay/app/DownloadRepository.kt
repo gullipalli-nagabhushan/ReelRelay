@@ -30,6 +30,7 @@ import java.util.Locale
 data class DownloadExtras(
     val saveLyrics: Boolean = false,
     val subtitle: MediaCaption? = null,
+    val subtitleRequested: Boolean = false,
     val subtitleFormat: String = "srt",
     val subtitleHeaders: Map<String, String> = emptyMap(),
 )
@@ -49,11 +50,20 @@ enum class LyricsOutcome {
     TIMING_FAILED,
 }
 
+/** How the optional YouTube caption save ended, for a clear message. */
+enum class SubtitleOutcome {
+    NOT_REQUESTED,
+    SAVED,
+    NOT_FOUND,
+    SAVE_FAILED,
+}
+
 /** Finished media plus any `.lrc`/subtitle files produced beside it. */
 data class DownloadResult(
     val media: File,
     val sidecars: List<File> = emptyList(),
     val lyrics: LyricsOutcome = LyricsOutcome.NOT_REQUESTED,
+    val subtitles: SubtitleOutcome = SubtitleOutcome.NOT_REQUESTED,
 )
 
 /**
@@ -200,7 +210,7 @@ class DownloadRepository(private val context: Context) {
                 timed.status == Lyrics.TimingStatus.NETWORK -> LyricsOutcome.NETWORK
                 else -> LyricsOutcome.TIMING_FAILED
             }
-            val sidecars = writeSidecars(
+            val (sidecars, subtitleOutcome) = writeSidecars(
                 media, effectiveMeta, extras, progress, sidecarLyrics
             )
             if (extras.saveLyrics && sidecars.none { it.extension == "lrc" }) {
@@ -218,7 +228,7 @@ class DownloadRepository(private val context: Context) {
                 }
             }
             progress.report(99f, 0L, "Finishing ${media.name}…")
-            DownloadResult(media, sidecars, lyricsOutcome)
+            DownloadResult(media, sidecars, lyricsOutcome, subtitleOutcome)
         } catch (t: Throwable) {
             workDir.deleteRecursively()
             throw t
@@ -295,7 +305,8 @@ class DownloadRepository(private val context: Context) {
      * Writes the optional `.lrc` and subtitle files next to [media].
      *
      * Nothing is invented: a sidecar appears only when the user asked for it
-     * and a real lyrics/caption source produced text.
+     * and a real lyrics/caption source produced text. Subtitles come from the
+     * YouTube caption the user picked, never from an AI service.
      */
     private fun writeSidecars(
         media: File,
@@ -303,9 +314,10 @@ class DownloadRepository(private val context: Context) {
         extras: DownloadExtras,
         progress: ProgressSink,
         sidecarLyrics: String = "",
-    ): List<File> {
+    ): Pair<List<File>, SubtitleOutcome> {
         val files = ArrayList<File>()
-        val workDir = media.parentFile ?: return files
+        var subtitles = SubtitleOutcome.NOT_REQUESTED
+        val workDir = media.parentFile ?: return files to subtitles
         val stem = media.nameWithoutExtension
         if (extras.saveLyrics && meta != null) {
             val lrc = sidecarLyrics.ifBlank {
@@ -319,6 +331,9 @@ class DownloadRepository(private val context: Context) {
             }
         }
         val caption = extras.subtitle
+        if (caption == null && extras.subtitleRequested) {
+            subtitles = SubtitleOutcome.NOT_FOUND
+        }
         if (caption != null) {
             progress.report(99f, 0L, "Saving subtitles…")
             val format = if (extras.subtitleFormat == "vtt") "vtt" else "srt"
@@ -327,11 +342,18 @@ class DownloadRepository(private val context: Context) {
             }.getOrNull().orEmpty()
             if (text.isNotBlank()) {
                 val file = File(workDir, "$stem.${caption.code}.$format")
-                runCatching { file.writeText(text, Charsets.UTF_8) }
-                    .onSuccess { files += file }
+                val written = runCatching { file.writeText(text, Charsets.UTF_8) }
+                if (written.isSuccess) {
+                    files += file
+                    subtitles = SubtitleOutcome.SAVED
+                } else {
+                    subtitles = SubtitleOutcome.SAVE_FAILED
+                }
+            } else {
+                subtitles = SubtitleOutcome.NOT_FOUND
             }
         }
-        return files
+        return files to subtitles
     }
 
 

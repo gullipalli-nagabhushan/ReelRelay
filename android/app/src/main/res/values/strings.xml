@@ -24,9 +24,11 @@
     <string name="audio_empty">No audio stream was found for this link.</string>
     <string name="images_empty">No images were found for this link.</string>
     <string name="extras_title">AI &amp; companion files</string>
-    <string name="lyrics_toggle">Keep lyrics, spelled in English letters</string>
-    <string name="ai_tags_toggle">Fill song tags with AI (Groq)</string>
-    <string name="subtitles_toggle">Save subtitles separately</string>
+    <string name="extras_title_video">Companion files</string>
+    <string name="lyrics_toggle">Save lyrics (Groq)</string>
+    <string name="ai_tags_toggle">Fill Tags (Groq)</string>
+    <string name="subtitles_toggle">Save YouTube subtitles</string>
+    <string name="subtitles_not_found">No subtitles found for this video.</string>
     <string name="ai_status_ready">Groq ready</string>
     <string name="ai_status_missing">No Groq key</string>
     <string name="ai_status_invalid">Key rejected</string>
@@ -37,8 +39,6 @@
     <string name="engine_bad">Engine problem</string>
     <string name="dock_start">Ready when you are.</string>
     <string name="dock_ready">Ready.</string>
-    <string name="dock_more">More</string>
-    <string name="dock_less">Less</string>
     <string name="dock_guidance_downloading">You can leave this screen open. Cancel stops the download.</string>
     <string name="dock_guidance_engine">The engine did not start. Open Settings and try again.</string>
     <string name="dock_guidance_loading">Reading the link.</string>
@@ -47,7 +47,6 @@
     <string name="dock_guidance_saved">Saved. Open Settings to choose another folder.</string>
     <string name="dock_guidance_empty">Nothing can be downloaded from this link.</string>
     <string name="dock_guidance_choose">Choose a format below. Lyrics and subtitles are optional.</string>
-    <string name="dock_details">Files are saved in %1$s. ReelRelay keeps no copy on a server.</string>
     <string name="settings_appearance_title">Photos &amp; playlists</string>
     <string name="settings_carousel_hint">Image carousel size</string>
     <string name="carousel_compact">Compact · more slides</string>
@@ -110,8 +109,6 @@
     <string name="settings_platform_facebook">Facebook</string>
     <string name="settings_login">Log in</string>
     <string name="settings_login_refresh">Refresh</string>
-    <string name="settings_cookies_import">Import cookies.txt</string>
-    <string name="settings_cookies_imported">Imported %1$d cookies.</string>
     <string name="settings_signed_out_instagram">Instagram signed out.</string>
     <string name="settings_signed_out_facebook">Facebook signed out.</string>
     <string name="settings_done">Done</string>

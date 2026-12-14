@@ -1,8 +1,6 @@
 package com.reelrelay.app
 
 import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.core.content.edit
 import java.io.File
 import java.net.URI
@@ -16,7 +14,7 @@ data class SessionCookie(
 )
 
 /**
- * Keeps imported and captured cookies inside the app's private storage.
+ * Keeps captured cookies inside the app's private storage.
  *
  * Instagram and Facebook serve many Reels/Videos only to a logged-in session,
  * so yt-dlp is handed the browser cookie jar the desktop app accepts. The two
@@ -78,44 +76,6 @@ object CookieStore {
         return readCookies(file(context, platform)).size
     }
 
-    /**
-     * Copies the document the user picked into the app jars and returns the
-     * number of cookie lines, or `null` when the pick is not a usable jar.
-     *
-     * Lines are routed by domain: Instagram lines go to the Instagram jar,
-     * Facebook lines to the Facebook jar and anything else stays in the mixed
-     * jar used for other sites.
-     */
-    fun import(context: Context, uri: Uri): Int? {
-        migrateLegacy(context)
-        val temporary = File(context.cacheDir, "$MASTER_FILE.import")
-        val copied = context.contentResolver.openInputStream(uri)?.use { input ->
-            temporary.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        if (copied <= 0L) {
-            temporary.delete()
-            return null
-        }
-        val entries = temporary.bufferedReader().useLines { lines ->
-            lines.mapNotNull(::parseLine).toList()
-        }
-        temporary.delete()
-        if (entries.isEmpty()) return null
-
-        val grouped = entries.groupBy { cookiePlatformForDomain(it.domain).orEmpty() }
-        for (platform in PLATFORMS) {
-            val list = grouped[platform].orEmpty()
-            if (list.isEmpty()) continue
-            val target = file(context, platform)
-            writeJar(target, merge(readCookies(target), list))
-        }
-        val other = grouped[""].orEmpty()
-        if (other.isNotEmpty()) {
-            val target = file(context)
-            writeJar(target, merge(readCookies(target), other))
-        }
-        return entries.size
-    }
 
     /**
      * Merges cookies captured from the in-app login WebView into one platform's
@@ -163,13 +123,6 @@ object CookieStore {
         file(context).delete()
     }
 
-    fun displayName(context: Context, uri: Uri): String {
-        val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
-        }
-        return name ?: "cookies.txt"
-    }
 
     private fun merge(
         existing: List<SessionCookie>,

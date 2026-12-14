@@ -602,6 +602,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         LyricsOutcome.TIMING_FAILED -> "Lyrics saved, but timings could not be added."
     }
 
+    /** Plain-language result of the optional YouTube subtitle save. */
+    private fun subtitleMessage(outcome: SubtitleOutcome): String? = when (outcome) {
+        SubtitleOutcome.NOT_REQUESTED -> null
+        SubtitleOutcome.SAVED -> "YouTube subtitles saved."
+        SubtitleOutcome.NOT_FOUND -> "No YouTube subtitles found for this video."
+        SubtitleOutcome.SAVE_FAILED -> "Subtitles were found but could not be saved."
+    }
+
+    private fun playlistSubtitleMessage(outcomes: List<SubtitleOutcome>): String? {
+        if (outcomes.isEmpty()) return null
+        val saved = outcomes.count { it == SubtitleOutcome.SAVED }
+        val missing = outcomes.count { it == SubtitleOutcome.NOT_FOUND }
+        val failed = outcomes.count { it == SubtitleOutcome.SAVE_FAILED }
+        if (saved == 0 && missing == 0 && failed == 0) return null
+        val parts = mutableListOf<String>()
+        if (saved > 0) parts += "$saved saved"
+        if (missing > 0) parts += "$missing not found"
+        if (failed > 0) parts += "$failed could not be saved"
+        return "Subtitles: " + parts.joinToString(", ") + "."
+    }
+
     /**
      * Replace video-derived tags with song facts from the description when the
      * AI tag switch is on. A failure keeps the original tags.
@@ -705,6 +726,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val location = uri?.let { MediaPublisher.locationOf(app, it) }
             val lyricsNote = lyricsMessage(result.lyrics)
+            val subtitleNote = subtitleMessage(result.subtitles)
             _state.update {
                 it.copy(
                     downloading = false,
@@ -715,6 +737,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             append("Downloaded · ${location ?: folder}")
                             if (companions > 0) append(" · +$companions companion file(s)")
                             if (lyricsNote != null) append(" · $lyricsNote")
+                            if (subtitleNote != null) append(" · $subtitleNote")
                         }
                     } else {
                         "The file could not be saved."
@@ -736,7 +759,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         choice: FormatChoice,
     ): DownloadExtras {
         val audio = choice.kind == "audio"
-        val caption = if (!audio && state.saveSubtitles) {
+        val wantsSubtitles = !audio && state.saveSubtitles
+        val caption = if (wantsSubtitles) {
             info.caption(state.subtitleCode)
         } else {
             null
@@ -744,6 +768,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return DownloadExtras(
             saveLyrics = audio && state.saveLyrics,
             subtitle = caption,
+            subtitleRequested = wantsSubtitles,
             subtitleFormat = state.subtitleFormat,
             subtitleHeaders = info.httpHeaders,
         )
@@ -771,6 +796,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var companions = 0
         val failed = mutableListOf<String>()
         val lyricsOutcomes = mutableListOf<LyricsOutcome>()
+        val subtitleOutcomes = mutableListOf<SubtitleOutcome>()
 
         for ((index, entry) in selectedEntries.withIndex()) {
             currentCoroutineContext().ensureActive()
@@ -829,6 +855,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val file = result.media
                 produced = file
                 lyricsOutcomes += result.lyrics
+                subtitleOutcomes += result.subtitles
                 _state.update {
                     it.copy(
                         progress = overall,
@@ -856,10 +883,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val kind = if (audioOnly) "audio files" else "files"
         val folder = MediaPublisher.folderLabel(app)
         val lyricsSummary = playlistLyricsMessage(lyricsOutcomes)
+        val subtitleSummary = playlistSubtitleMessage(subtitleOutcomes)
         val message = buildString {
             append("Downloaded $saved of $total $kind to $folder")
             if (companions > 0) append(" · +$companions companion file(s)")
             if (lyricsSummary != null) append(" · $lyricsSummary")
+            if (subtitleSummary != null) append(" · $subtitleSummary")
             if (failed.isNotEmpty()) {
                 append(". Skipped ")
                 append(failed.take(3).joinToString(", "))
