@@ -483,6 +483,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:paddingStart="2dp"
+                            android:paddingEnd="2dp"
                             android:text="@string/subtitles_not_found"
                             android:textColor="@color/rr_muted"
                             android:textSize="11sp"

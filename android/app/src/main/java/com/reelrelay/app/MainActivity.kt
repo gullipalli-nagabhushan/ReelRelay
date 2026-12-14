@@ -546,7 +546,7 @@ class MainActivity : AppCompatActivity() {
                     false,
                 )
                 row.findViewById<TextView>(R.id.playlistEntryTitle).text =
-                    "${index + 1}. ${entry.title}"
+                    getString(R.string.playlist_entry_title, index + 1, entry.title)
                 val duration = row.findViewById<TextView>(R.id.playlistEntryDuration)
                 duration.text = entry.durationLabel
                 duration.isVisible = entry.durationLabel.isNotBlank()
