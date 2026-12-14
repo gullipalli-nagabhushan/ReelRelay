@@ -158,6 +158,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Drops the current preview when the user clears the link field. */
+    fun clearLink() {
+        if (_state.value.downloading) return
+        rawInfo = null
+        playlistSample = null
+        appliedMaxHeight = null
+        _state.update {
+            it.copy(
+                loadingInfo = false,
+                info = null,
+                choices = emptyList(),
+                playlist = null,
+                playlistSelection = emptySet(),
+                progress = 0,
+                indeterminate = true,
+                status = "",
+                error = null,
+                savedName = null,
+                completedKeys = emptySet(),
+                activeKey = null,
+            )
+        }
+    }
+
     private suspend fun loadVideo(url: String, cookies: String?) {
         val settings = SettingsStore.load(app)
         val maxHeight = settings.maxHeight

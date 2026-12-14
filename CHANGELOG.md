@@ -259,12 +259,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   **Refresh** button and a **Sign out** action for that site. The duplicated
   cookie summary, the cookies.txt importer and the separate clear-all row were
   removed; sign-in via the in-app browser is the only cookie path.
-- Android audio companions are named **Save lyrics (Groq)** and **Fill Tags
-  (Groq)**, so the AI source is explicit. The video companion is **Save YouTube
-  subtitles** and always uses YouTube's caption list; Groq is never involved.
-  When a video has no caption tracks the switch is disabled and the card says
-  **No subtitles found for this video**, and a finished download repeats the
-  plain result.
+- Android audio companions are named **Save lyrics** and **Fill Tags**, with the
+  card titled **Companion files** and no vendor name in the audio tab. The video
+  companion is **Save subtitles** and always uses YouTube's caption list; Groq is
+  never involved. When a video has no caption tracks the switch is disabled and
+  the card says **No subtitles found for this video**, and a finished download
+  repeats the plain result.
+- The Android link field now has a clear **X** icon when it holds text, clearing
+  both the field and the leftover preview. Its hint is sized to fit the full
+  field width instead of being clipped.
+- The Android status dock now teaches the flow: **Paste. Preview. Keep.** when
+  idle, a short state-specific tip, and on a finished save it names the actual
+  folder plus an **Open Settings** action for changing it.
 - The Android launcher icon now matches the web app icon: the red-to-orange
   gradient tile with the white play triangle. The extra plug-like mark under the
   play button is gone.

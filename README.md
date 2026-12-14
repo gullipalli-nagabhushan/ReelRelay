@@ -582,7 +582,7 @@ reaches the browser.
   Android app follows the same rule for a saved `.lrc`, using the Groq key
   stored in Settings only when that explicit save is requested; embedded tags
   keep the original script on both platforms.
-- **Fill Tags (Groq)** reads only the description. It applies the song's
+- **Fill Tags** reads only the description. It applies the song's
   own title (never the video title), album/movie, composer, artists, publisher,
   copyright, year and genre, but only when the value is explicitly present
   (genre may be a clearly marked inference). Song facts from the description
@@ -685,8 +685,8 @@ extraction, merging and audio conversion all run on the phone.
   the ticked videos; Settings can tick the whole list by default. When **Save
   lyrics** is on for an audio playlist, each entry gets its own `.lrc` lookup
   rather than the playlist title's.
-- The extras card follows the selected tab: **Save lyrics (Groq)** appears under
-  **Audio** and creates a `.lrc`, while **Save YouTube subtitles** appears under
+- The extras card follows the selected tab: **Save lyrics** appears under
+  **Audio** and creates a `.lrc`, while **Save subtitles** appears under
   **Video** and offers the available manual and auto-generated languages plus an
   **SRT**/**VTT** switch. Subtitles always come from YouTube's own caption list;
   Groq is never used for them, and the card says plainly when a video has no

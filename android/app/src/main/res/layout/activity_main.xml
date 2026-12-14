@@ -115,7 +115,12 @@
                         app:boxCornerRadiusBottomEnd="14dp"
                         app:boxCornerRadiusBottomStart="14dp"
                         app:boxCornerRadiusTopEnd="14dp"
-                        app:boxCornerRadiusTopStart="14dp">
+                        app:boxCornerRadiusTopStart="14dp"
+                        app:endIconContentDescription="@string/clear_url"
+                        app:endIconDrawable="@drawable/ic_clear"
+                        app:endIconMode="custom"
+                        app:endIconTint="@color/rr_muted"
+                        app:hintTextAppearance="@style/TextAppearance.ReelRelay.Hint">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/urlInput"
@@ -921,6 +926,17 @@
                 android:layout_gravity="center_horizontal"
                 android:layout_marginTop="2dp"
                 android:text="@string/cancel"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/dockSettingsButton"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="2dp"
+                android:text="@string/dock_open_settings"
+                android:textSize="12sp"
                 android:visibility="gone" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

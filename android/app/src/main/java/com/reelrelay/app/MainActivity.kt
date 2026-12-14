@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -117,9 +118,17 @@ class MainActivity : AppCompatActivity() {
         binding.previewButton.setOnClickListener { submit() }
         binding.pasteButton.setOnClickListener { pasteLink() }
         binding.cancelButton.setOnClickListener { viewModel.cancelDownload() }
+        binding.dockSettingsButton.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
         binding.settingsButton.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
+        binding.urlLayout.setEndIconOnClickListener { clearLink() }
+        binding.urlInput.doAfterTextChanged { text ->
+            binding.urlLayout.isEndIconVisible = !text.isNullOrBlank()
+        }
+        binding.urlLayout.isEndIconVisible = false
         binding.urlInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
                 submit()
@@ -216,6 +225,14 @@ class MainActivity : AppCompatActivity() {
     private fun submit() {
         hideKeyboard()
         viewModel.extract(binding.urlInput.text?.toString().orEmpty())
+    }
+
+    /** Clears the field and any preview left behind, ready for a new link. */
+    private fun clearLink() {
+        if (viewModel.state.value.downloading) return
+        binding.urlInput.setText("")
+        binding.urlInput.requestFocus()
+        viewModel.clearLink()
     }
 
     /** Fills the field from the clipboard, which is how most links arrive. */
@@ -480,9 +497,7 @@ class MainActivity : AppCompatActivity() {
         // video tab. Subtitles always come from YouTube's own caption list.
         // When that list is empty, say so instead of hiding the option.
         binding.extrasSection.isVisible = info != null && (showLyrics || videoTab)
-        binding.extrasTitle.setText(
-            if (showLyrics) R.string.extras_title else R.string.extras_title_video
-        )
+        binding.extrasTitle.setText(R.string.extras_title)
         binding.saveLyricsSwitch.isVisible = showLyrics
         binding.fillTagsSwitch.isVisible = showLyrics
         binding.saveSubtitlesSwitch.isVisible = videoTab
@@ -944,6 +959,8 @@ class MainActivity : AppCompatActivity() {
             binding.guidanceText.text = guidance
         }
         binding.cancelButton.isVisible = state.downloading
+        binding.dockSettingsButton.isVisible =
+            !state.downloading && (completed || state.engineError != null)
         binding.urlLayout.isEnabled = !state.downloading
     }
 
@@ -954,7 +971,8 @@ class MainActivity : AppCompatActivity() {
         state.loadingInfo -> getString(R.string.dock_guidance_loading)
         state.info == null -> getString(R.string.dock_guidance_start)
         state.error != null -> getString(R.string.dock_guidance_error)
-        state.completedKeys.isNotEmpty() -> getString(R.string.dock_guidance_saved)
+        state.completedKeys.isNotEmpty() ->
+            getString(R.string.dock_guidance_saved, MediaPublisher.folderLabel(this))
         state.choices.isEmpty() -> getString(R.string.dock_guidance_empty)
         else -> getString(R.string.dock_guidance_choose)
     }
