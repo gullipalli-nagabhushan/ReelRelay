@@ -265,6 +265,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   When a video has no caption tracks the switch is disabled and the card says
   **No subtitles found for this video**, and a finished download repeats the
   plain result.
+- The Android launcher icon now matches the web app icon: the red-to-orange
+  gradient tile with the white play triangle. The extra plug-like mark under the
+  play button is gone.
 - Android download screen now mirrors the web page with **Video**, **Audio** and
   **Images** tabs, a download button on every row, option counts, disabled empty
   tabs and a green **Downloaded** badge on completed rows. The home screen no

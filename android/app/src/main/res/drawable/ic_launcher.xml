@@ -1,17 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Mirrors static/img/reelrelay.svg, the icon the web app uses. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
     <path
-        android:fillColor="#FF3B5C"
-        android:pathData="M18,0 H90 A18,18 0 0 1 108,18 V90 A18,18 0 0 1 90,108 H18 A18,18 0 0 1 0,90 V18 A18,18 0 0 1 18,0 Z" />
+        android:pathData="M24,0 H84 A24,24 0 0 1 108,24 V84 A24,24 0 0 1 84,108 H24 A24,24 0 0 1 0,84 V24 A24,24 0 0 1 24,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="108"
+                android:endY="108"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FFFF3B5C"
+                    android:offset="0" />
+                <item
+                    android:color="#FFFF7A5C"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M40,32 L78,54 L40,76 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M52,82 H56 V92 H52 Z M48,86 L54,96 L60,86 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42.12,31.32 L42.12,76.68 L79.92,54 Z" />
 </vector>
