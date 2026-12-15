@@ -113,6 +113,57 @@
         return detectPlatform(value) !== null;
     }
 
+    const PLATFORM_META = {
+        youtube: { label: 'YouTube', icon: 'bi-youtube', article: 'a' },
+        instagram: { label: 'Instagram', icon: 'bi-instagram', article: 'an' },
+        facebook: { label: 'Facebook', icon: 'bi-facebook', article: 'a' }
+    };
+
+    // A link can point at a full video, a short/reel, a post or a story. The
+    // home page uses this to say what it recognised instead of a generic
+    // "looks good" note.
+    function detectMediaType(value) {
+        const platform = detectPlatform(value);
+        if (!platform) return null;
+
+        const parsed = parseUrl(value);
+        const path = parsed ? parsed.pathname.toLowerCase() : '';
+
+        if (platform === 'youtube') {
+            if (path.startsWith('/shorts/')) return 'short';
+            if (parsed && YOUTUBE_POST_PATH.test(parsed.pathname)) return 'post';
+            if (path.startsWith('/live/')) return 'live video';
+            return 'video';
+        }
+
+        if (platform === 'instagram') {
+            if (path.startsWith('/reel')) return 'reel';
+            if (path.startsWith('/stories/')) return 'story';
+            if (path.startsWith('/p/')) return 'post';
+            return 'video';
+        }
+
+        if (path.includes('/reel')) return 'reel';
+        if (path.includes('/stories/')) return 'story';
+        if (path.includes('/share/')) return 'post';
+        return 'video';
+    }
+
+    function describeUrl(value) {
+        const platform = detectPlatform(value);
+        if (!platform) return null;
+
+        const meta = PLATFORM_META[platform];
+        const type = detectMediaType(value);
+        return {
+            platform,
+            platformLabel: meta.label,
+            icon: meta.icon,
+            type,
+            message: 'I found ' + meta.article + ' ' + meta.label + ' ' + type + '.'
+        };
+    }
+
     const ICONS = {
         info: 'bi-info-circle',
         success: 'bi-check-circle',
@@ -206,6 +257,8 @@
     window.ReelRelay = {
         isSupportedUrl,
         detectPlatform,
+        detectMediaType,
+        describeUrl,
         isYouTubeUrl,
         toast,
         copyText

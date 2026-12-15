@@ -249,6 +249,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The home-page link field now recognises what was pasted. Its prefix icon
+  switches to the YouTube, Instagram or Facebook mark, the **Paste** button
+  becomes **Clear** while a link is present (and returns to **Paste** when the
+  field is emptied), and the confirmation reads like “I found an Instagram
+  reel.” or “I found a YouTube short.” instead of “Looks good”.
 - The web header now uses the ReelRelay app mark — the pink tile with a white
   play triangle — instead of a broadcast-pin glyph, so the in-page logo matches
   the favicon, the Android launcher icon and the desktop shortcut.
@@ -304,6 +309,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The link field no longer shows Bootstrap's green/red validation checkmark on
+  top of the Paste/Clear button; the border colour still reports the state.
 - The offline test suite no longer assumes ffmpeg is installed. The Facebook
   audio-extraction test now opts into the synthetic ffmpeg fixture like its
   neighbours, so the CI matrix (which installs no ffmpeg) passes on every
