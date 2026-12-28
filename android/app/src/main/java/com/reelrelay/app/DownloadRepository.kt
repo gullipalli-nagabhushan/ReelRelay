@@ -35,6 +35,38 @@ data class DownloadExtras(
     val subtitleHeaders: Map<String, String> = emptyMap(),
 )
 
+/** Message shown when Get lyrics is ticked but no lyrics exist for the audio. */
+internal const val LYRICS_UNAVAILABLE_MESSAGE =
+    "No lyrics were found, so the audio was not downloaded. " +
+        "Untick Get lyrics to download it without a .lrc file."
+
+/** Look up lyrics for one audio track, with no media download involved. */
+internal fun resolveAudioLyrics(meta: AudioMeta): Lyrics.Result? = runCatching {
+    Lyrics.resolve(
+        title = meta.title,
+        artist = meta.artist,
+        album = meta.album,
+        duration = meta.durationSeconds,
+        description = meta.description,
+        captions = meta.captions,
+        httpHeaders = meta.httpHeaders,
+        uploader = meta.uploader.ifBlank { meta.artist },
+        composer = meta.composer,
+        tags = linkedMapOf(
+            "artist" to meta.artist,
+            "album" to meta.album,
+            "composer" to meta.composer,
+            "genre" to meta.genre,
+            "year" to meta.year,
+            "track" to meta.track,
+            "disc" to meta.disc,
+            "copyright" to meta.copyright,
+            "publisher" to meta.publisher,
+            "isrc" to meta.isrc,
+        ).filterValues { it.isNotBlank() },
+    )
+}.getOrNull()
+
 /** How the optional lyrics lookup ended, for a clear message after a save. */
 enum class LyricsOutcome {
     NOT_REQUESTED,
@@ -85,6 +117,7 @@ class DownloadRepository(private val context: Context) {
         settings: DownloadSettings = DownloadSettings(),
         fileName: String? = null,
         extras: DownloadExtras = DownloadExtras(),
+        verifiedLyrics: Lyrics.Result? = null,
         onProgress: (Float, Long, String) -> Unit,
     ): DownloadResult = withContext(Dispatchers.IO) {
         val workDir = File(context.cacheDir, "reelrelay-$processId")
@@ -98,43 +131,30 @@ class DownloadRepository(private val context: Context) {
         // even when the accelerated attempt fails and yt-dlp takes over.
         val progress = ProgressSink(onProgress)
         // Resolve lyrics before tagging, so MP3/FLAC/M4A receive the text in the
-        // same rewrite as the rest of the tags. The lookup is explicit and
-        // failure only means "no lyrics". The `.lrc` copy may be romanized for
-        // singing along; embedded tags keep the original script.
+        // same rewrite as the rest of the tags. "Get lyrics" verifies the text
+        // before the download starts; this is the same check when the
+        // repository is called directly. A missing lyrics block rejects the
+        // audio download instead of silently dropping the requested `.lrc`.
+        // The `.lrc` copy may be romanized for singing along; embedded tags
+        // keep the original script.
         var sidecarLyrics = ""
         var lyricsResult: Lyrics.Result? = null
         var lyricsOutcome = LyricsOutcome.NOT_REQUESTED
         val effectiveMeta = if (meta != null && extras.saveLyrics) {
             progress.report(0f, 0L, "Looking up lyrics…")
-            val result = runCatching {
-                Lyrics.resolve(
-                    meta.title,
-                    meta.artist,
-                    meta.album,
-                    meta.durationSeconds,
-                    meta.description,
-                )
-            }.getOrNull()
+            val result = verifiedLyrics ?: resolveAudioLyrics(meta)
+            if (result == null || !result.available) {
+                workDir.deleteRecursively()
+                throw IllegalStateException(LYRICS_UNAVAILABLE_MESSAGE)
+            }
             lyricsResult = result
-            lyricsOutcome = when {
-                result == null -> LyricsOutcome.LOOKUP_FAILED
-                !result.available -> if (result.source == Lyrics.Source.ERROR) {
-                    LyricsOutcome.LOOKUP_FAILED
-                } else {
-                    LyricsOutcome.NONE
-                }
-                else -> LyricsOutcome.SAVED_PLAIN
-            }
-            val sidecarSource = result?.synced.orEmpty().ifBlank { result?.plain.orEmpty() }
+            lyricsOutcome = LyricsOutcome.SAVED_PLAIN
+            val sidecarSource = result.synced.ifBlank { result.plain }
             sidecarLyrics = romanizedSidecar(sidecarSource)
-            if (result == null) {
-                meta
-            } else {
-                meta.copy(
-                    lyrics = result.plain,
-                    syncedLyrics = result.synced,
-                )
-            }
+            meta.copy(
+                lyrics = result.plain,
+                syncedLyrics = result.synced,
+            )
         } else {
             meta
         }
@@ -236,24 +256,17 @@ class DownloadRepository(private val context: Context) {
     }
 
     /**
-     * Spell non-Latin lyrics phonetically in the `.lrc` copy when a Groq key is
-     * saved. This is transliteration, not translation, and any failure keeps
-     * the original text.
+     * Spell non-Latin lyrics phonetically in the `.lrc` copy with Aksharamukha.
+     * This is transliteration, not translation, and any failure keeps the
+     * original text. No Groq key is needed.
      */
     private fun romanizedSidecar(text: String): String {
         if (text.isBlank()) return text
-        val key = runCatching { SettingsStore.groqKey(context) }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: run {
-                Log.i(TAG, "No Groq key is readable; keeping the .lrc as written")
-                return text
-            }
-        val romanized = runCatching { Lyrics.romanize(key, text) }.getOrDefault(text)
+        val romanized = runCatching { Lyrics.romanize(text) }.getOrDefault(text)
         if (romanized == text) {
-            Log.i(TAG, "Groq romanization kept the original .lrc text")
+            Log.i(TAG, "Aksharamukha transliteration kept the original .lrc text")
         } else {
-            Log.i(TAG, "Groq romanized the .lrc text into Latin letters")
+            Log.i(TAG, "Aksharamukha transliterated the .lrc text into Latin letters")
         }
         return romanized
     }

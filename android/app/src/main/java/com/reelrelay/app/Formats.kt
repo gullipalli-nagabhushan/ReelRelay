@@ -82,6 +82,7 @@ data class MediaSummary(
     fun audioMeta(coverShape: String = "auto"): AudioMeta = AudioMeta(
         title = title,
         artist = tags.artist.ifBlank { uploader },
+        uploader = uploader,
         sourceUrl = webpageUrl,
         coverCandidates = coverCandidates,
         coverShape = coverShape,
@@ -96,6 +97,8 @@ data class MediaSummary(
         isrc = tags.isrc,
         description = description,
         durationSeconds = durationSeconds,
+        captions = captions,
+        httpHeaders = httpHeaders,
     )
 
     /** The first caption track for a language, preferring manual subtitles. */
@@ -241,6 +244,8 @@ data class AudioMeta(
     val title: String,
     val artist: String,
     val sourceUrl: String,
+    /** Channel name, kept separately from the possibly-edited artist tag. */
+    val uploader: String = "",
     val coverCandidates: List<String> = emptyList(),
     /** "auto", "landscape", "portrait" or "square". */
     val coverShape: String = "auto",
@@ -260,6 +265,10 @@ data class AudioMeta(
     /** Source description, used for the conservative lyrics-block parse. */
     val description: String = "",
     val durationSeconds: Int = 0,
+    /** Caption tracks exposed by the source, tried as a lyrics source. */
+    val captions: List<MediaCaption> = emptyList(),
+    /** Page request headers used when fetching a caption track. */
+    val httpHeaders: Map<String, String> = emptyMap(),
 ) {
     val coverUrl: String? get() = coverCandidates.firstOrNull()
 
@@ -661,10 +670,11 @@ fun buildSummary(info: MediaInfo, maxHeight: Int = 4320): MediaSummary {
 /** Merge parsed yt-dlp tags with the channel fallback used by the desktop app. */
 private fun mediaTags(info: MediaInfo): MediaTags {
     val meta = info.metadata
+    val facts = Lyrics.descriptionMetadata(info.description.orEmpty())
     return MediaTags(
-        artist = meta["artist"] ?: meta["creator"] ?: info.uploader ?: "",
-        album = meta["album"].orEmpty(),
-        composer = meta["composer"].orEmpty(),
+        artist = meta["artist"] ?: meta["creator"] ?: facts["artist"] ?: info.uploader ?: "",
+        album = meta["album"] ?: facts["album"].orEmpty(),
+        composer = meta["composer"] ?: facts["composer"].orEmpty(),
         genre = meta["genre"].orEmpty(),
         year = meta["release_year"].orEmpty(),
         track = meta["track_number"].orEmpty(),

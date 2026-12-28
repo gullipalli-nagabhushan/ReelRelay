@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
@@ -475,6 +476,7 @@ def plan_video(
     height: int | None,
     container: str | None,
     tags_override: dict[str, str] | None,
+    merge_container: str | None = None,
 ) -> DownloadPlan:
     options = build_video_options(info)
     option = next((item for item in options if item["id"] == option_id), None)
@@ -504,6 +506,9 @@ def plan_video(
     base = _base_name(info, tags)
     quality_suffix = option["quality"]
     container = option["container"]
+    wanted_container = str(merge_container or "").strip().lower()
+    if option["needs_merge"] and wanted_container in ("mp4", "webm", "mkv", "m4v"):
+        container = wanted_container
 
     notes: list[str] = []
     if option["needs_merge"]:
@@ -892,6 +897,143 @@ def plan_audio(
     )
 
 
+_RULE_HEIGHT = re.compile(r"height\s*<=\s*(\d+)", re.IGNORECASE)
+_RULE_CONTAINERS = ("mp4", "webm", "mkv", "m4v")
+
+
+def _playlist_rule_profile(ext: str | None, bitrate: int) -> str:
+    fmt = str(ext or "").strip().lower()
+    if fmt == "flac":
+        return "flac"
+    if fmt == "wav":
+        return "wav"
+    if fmt == "m4a":
+        return "m4a_256"
+    if fmt == "mp3":
+        return "mp3_192" if int(bitrate or 0) == 192 else "mp3_320"
+    return "mp3_320"
+
+
+def _choose_rule_video_option(
+    info: dict[str, Any],
+    *,
+    cap: int,
+    container: str | None,
+) -> dict[str, Any]:
+    options = build_video_options(info)
+    if not options:
+        raise UnavailableError(
+            "This video in the playlist has no downloadable video stream."
+        )
+    eligible = options
+    if cap > 0:
+        within = [
+            option
+            for option in options
+            if 0 < int(option.get("height") or 0) <= cap
+        ]
+        if within:
+            eligible = within
+
+    def rank(option: dict[str, Any]) -> tuple[int, int, int, int]:
+        height = int(option.get("height") or 0)
+        preferred = 1 if container and option.get("container") == container else 0
+        recommended = 1 if option.get("recommended") else 0
+        family = str(option.get("codec_family") or "")
+        family_rank = {"h264": 4, "h265": 3, "av1": 2, "vp9": 1}.get(family, 0)
+        return (height, preferred, recommended, family_rank)
+
+    return max(eligible, key=rank)
+
+
+def plan_playlist_rule(
+    info: dict[str, Any],
+    *,
+    format_selector: str | None,
+    merge_to: str | None = None,
+    extract_audio_format: str | None = None,
+    extract_audio_bitrate: int = 0,
+    tags_override: dict[str, str] | None = None,
+    embed_tags: bool = True,
+    embed_cover: bool = True,
+    cover_shape: str = "auto",
+    use_ai_lyrics: bool = False,
+    use_ai_tags: bool = False,
+    lyrics_sidecar: bool = False,
+) -> DownloadPlan:
+    """Resolve a playlist quality rule against one entry's formats.
+
+    The playlist picker does not resolve streams ahead of time: each row is a
+    yt-dlp-style selector (``bv*+ba/b``, ``bv*[height<=1080]+ba/b[...]/b`` or
+    ``ba/b`` with a conversion target).  The web planner translates that same
+    rule into a :class:`DownloadPlan` for the entry being downloaded.
+    """
+    selector = str(format_selector or "").strip()
+    lowered = selector.lower()
+    merge = str(merge_to or "").strip().lower() or None
+    if merge not in _RULE_CONTAINERS:
+        merge = None
+    extract = str(extract_audio_format or "").strip().lower() or None
+    bitrate = max(0, int(extract_audio_bitrate or 0))
+
+    audio_rule = extract is not None or (
+        merge is None
+        and (
+            not lowered
+            or lowered
+            in ("ba/b", "ba", "bestaudio", "bestaudio/best", "bestaudio/b")
+        )
+    )
+    if audio_rule:
+        profile = (
+            "original" if extract is None else _playlist_rule_profile(extract, bitrate)
+        )
+        if profile == "original":
+            try:
+                return plan_audio(
+                    info,
+                    profile="original",
+                    format_id=None,
+                    tags_override=tags_override,
+                    embed_tags=embed_tags,
+                    embed_cover=embed_cover,
+                    use_ai_lyrics=use_ai_lyrics,
+                    use_ai_tags=use_ai_tags,
+                    cover_shape=cover_shape,
+                    lyrics_sidecar=lyrics_sidecar,
+                )
+            except UnavailableError:
+                # yt-dlp's `ba/b` falls back to the best combined stream. It is
+                # not an audio-only file, so convert its soundtrack to MP3.
+                profile = "mp3_320"
+        return plan_audio(
+            info,
+            profile=profile,
+            format_id=None,
+            tags_override=tags_override,
+            embed_tags=embed_tags,
+            embed_cover=embed_cover,
+            use_ai_lyrics=use_ai_lyrics,
+            use_ai_tags=use_ai_tags,
+            cover_shape=cover_shape,
+            lyrics_sidecar=lyrics_sidecar,
+        )
+
+    match = _RULE_HEIGHT.search(selector)
+    cap = int(match.group(1)) if match else 0
+    option = _choose_rule_video_option(info, cap=cap, container=merge)
+    plan = plan_video(
+        info,
+        option_id=option["id"],
+        height=None,
+        container=merge,
+        tags_override=tags_override,
+        merge_container=merge,
+    )
+    plan.lyrics = lyrics.describe(lyrics.SOURCE_VIDEO)
+    return plan
+
+
 # --------------------------------------------------------------------------- #
 # Execution
 # --------------------------------------------------------------------------- #
@@ -1222,6 +1364,10 @@ def build_plan(
     container: str | None = None,
     profile: str | None = None,
     format_id: str | None = None,
+    format_selector: str | None = None,
+    merge_to: str | None = None,
+    extract_audio_format: str | None = None,
+    extract_audio_bitrate: int = 0,
     tags: dict[str, str] | None = None,
     embed_tags: bool = True,
     embed_cover: bool = True,
@@ -1233,7 +1379,23 @@ def build_plan(
     subtitle_lang: str | None = None,
     subtitle_format: str | None = None,
 ) -> DownloadPlan:
-    if kind == "video":
+    if format_selector:
+        plan = plan_playlist_rule(
+            info,
+            format_selector=format_selector,
+            merge_to=merge_to,
+            extract_audio_format=extract_audio_format,
+            extract_audio_bitrate=extract_audio_bitrate,
+            tags_override=tags,
+            embed_tags=embed_tags,
+            embed_cover=embed_cover,
+            cover_shape=cover_shape,
+            use_ai_lyrics=use_ai_lyrics,
+            use_ai_tags=use_ai_tags,
+            lyrics_sidecar=lyrics_sidecar,
+        )
+        kind = plan.kind
+    elif kind == "video":
         plan = plan_video(
             info,
             option_id=option_id,
@@ -1274,7 +1436,7 @@ def build_plan(
     # so an audio request can never unexpectedly fetch a subtitle track.
     plan.captions = caption_summary(info)
     plan.captions["options"] = subtitles.available(info)[:80]
-    if kind == "video" and subtitle_format:
+    if plan.kind == "video" and subtitle_format:
         fmt, code, name, automatic = _choose_subtitle(
             info, subtitle_lang, subtitle_format
         )

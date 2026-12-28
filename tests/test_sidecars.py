@@ -226,5 +226,5 @@ def test_preview_page_offers_companion_files(client: TestClient, sample_info: di
     assert 'id="saveSubtitles"' in body
     assert 'id="subtitleLanguage"' in body
     assert 'id="subtitleFormat"' in body
-    assert "Save lyrics as" in body
+    assert "Get lyrics as" in body
     assert "English" in body

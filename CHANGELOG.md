@@ -9,6 +9,44 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Web YouTube playlists at parity with Android. A playlist link (including
+  `watch?v=…&list=…`) renders a picker that lists every entry with a checkbox, a
+  **Select all** switch (on by default on the web, mirroring the Android
+  setting) and a duration; the first three entries are sampled for the heights
+  the playlist really offers, with the standard 2160/1440/1080/720/480/360
+  fallback. Video rows offer the sampled heights and audio rows offer the five
+  audio profiles; the ticked entries download sequentially with one rule
+  resolved server-side per entry, per-entry names, `position/total` progress,
+  companion files (lyrics only on audio, subtitles only on video), and a final
+  summary with saved/missing/problem counts and up to three skipped titles.
+  Single-video routes reject playlist URLs with HTTP 400, and the landing-page
+  hint and detection now recognise playlist links.
+- **Get lyrics** verification on web and Android. Ticking the audio extras option
+  now looks up and verifies lyrics before any audio is fetched; the web page
+  preflights `/api/lyrics` before `/api/prepare`, `/api/prepare` rejects an
+  audio download with `lyrics_sidecar` when no lyrics exist, and Android checks
+  single videos and every selected playlist entry before starting the batch.
+  A missing song rejects the download with a plain message so audio is never
+  saved without the requested `.lrc`, and the `.lrc` download starts in the same
+  click gesture as audio.
+- Lyrics lookup now checks the video's own YouTube captions after the
+  description and LRCLIB. LRCLIB is queried with smart tag queries built from
+  the title, description and resolved metadata, and audio tags (especially
+  artist, composer and album) are filled accurately from those sources before
+  lookup. Both web and Android follow the same description → LRCLIB → captions
+  order, and captions are only used as a lyrics source when free lookup fails.
+- Android YouTube sign-in. **Settings → Sessions** now has a YouTube row that
+  opens Google's YouTube sign-in in the in-app WebView, stores the cookies in a
+  dedicated jar and sends that jar only to YouTube/Google extraction and
+  downloads, matching the existing Instagram and Facebook session flow.
+- Phonetic transliteration moved from Groq to the public
+  [Aksharamukha](https://www.aksharamukha.com/) web API on web and Android.
+  Telugu, Tamil, Devanagari and other non-Latin lyrics in a saved `.lrc` are
+  spelled with plain English letters via `RomanColloquial` with no Groq key
+  needed; embedded tags keep the original script. Output is never a translation:
+  each line is checked, repaired or the whole answer rejected, and the original
+  script is kept if the service is unavailable. No `aksharamukha` package
+  dependency is required.
 - Lyrics sidecars in the web and Android apps. The audio extras card can save
   the resolved lyrics as a `.lrc` file next to an audio download, so players
   that read timed lyrics can display them without touching the media file. The
@@ -139,9 +177,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   carousel filenames, and offers a **Cover image** for ordinary video links.
   Image-only posts no longer fail with "no downloadable formats".
 - A Settings screen in the Android app. Max video height (8K through 144p),
-  parallel on/off, connection count and the adaptive 2–10 MiB segment bounds are
+  parallel on/off, connection count and the adaptive 2-10 MiB segment bounds are
   exposed as dropdowns, mirroring the desktop `.env`. The Groq API key is stored
-  with the Android Keystore, and Instagram/Facebook sign-in happens in an
+  with the Android Keystore, and YouTube/Instagram/Facebook sign-in happens in an
   in-app WebView that exports only the resulting session cookies.
 - The desktop adaptive segment rule is now shared by the Android accelerator:
   about four segments per connection, clamped between the configured minimum and
@@ -184,16 +222,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   source aspect ratio, so a wide thumbnail stays landscape instead of being
   forced into a square. The server crops the artwork with ffmpeg and the Android
   app crops it with its own decoder before embedding.
-- Phonetic lyrics in saved `.lrc` sidecars. When the resolved lyrics use a
-  non-Latin script, the web app asks Groq to spell each line with English letters
-  exactly as it sounds — transliteration, never translation. Timings and blank
-  lines are preserved, Latin-script words are left alone, and the original text
-  is kept if Groq is unavailable. Embedded tags and the on-screen preview keep
-  the original script; only the explicit `.lrc` save is romanized. Android does
-  the same with the Groq key stored in Settings. Long songs are romanized in
-  batches with low reasoning effort, so the per-minute Groq limit no longer
-  drops the last lines of a sidecar.
-- Save Lyrics reads the description before anything else. The deterministic
+- Phonetic lyrics in saved `.lrc` sidecars use Aksharamukha transliteration.
+  When the resolved lyrics use a non-Latin script, the public Aksharamukha web
+  API spells each line with plain English letters exactly as it sounds -
+  transliteration, never translation. Timings, punctuation and blank lines are
+  preserved, Latin-script words are left alone, and the original text is kept if
+  the service is unavailable. Embedded tags and the on-screen preview keep the
+  original script; only the explicit `.lrc` save is romanized, and no Groq key
+  is needed on web or Android.
+- **Get lyrics** reads the description before anything else. The deterministic
   parser and, when needed, Groq return the song's own lyrics first, and Whisper
   is only used to add timings (or when the description has no lyrics at all).
   Saving lyrics with AI enabled therefore no longer replaces a complete
@@ -216,12 +253,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   own shape (or the selected crop), and a new **Image carousel size** setting
   offers compact, comfortable and wide slides. The web Images tab has the same
   three sizes and remembers the last choice in the browser.
-- Instagram and Facebook sessions are stored in separate cookie jars. Signing
-  in to Instagram no longer touches the Facebook jar, each platform's login is
-  shown until that platform has a session, and a download only receives the jar
-  for its own site. A legacy mixed `cookies.txt` is split on first use. Each
+- YouTube, Instagram and Facebook sessions are stored in separate cookie jars.
+  Signing in to one no longer touches the others, each platform's login is shown
+  until that platform has a session, and a download only receives the jar for
+  its own site. A legacy mixed `cookies.txt` is split on first use. Each
   platform also has its own **Clear** button, and a saved session turns its
-  login button into **Refresh** instead of hiding it.
+  login button into **Refresh** instead of hiding it. Google account cookies
+  captured during YouTube sign-in are routed to the YouTube jar.
 - The Android home screen and Settings show a small green LED beside the AI
   options when a Groq key is saved, and a grey one when it is missing.
 - Android Settings changes now apply without restarting. Returning to the home
@@ -265,17 +303,19 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   action and a full-width **Save login** button in a bottom bar, with one short
   hint. The small **Save cookies** button in the title row and the paragraph of
   instructions are gone.
-- Android **Sessions** settings is now a compact list: Instagram and Facebook
-  each show **Signed in** or **Not signed in** with a single **Log in** or
-  **Refresh** button and a **Sign out** action for that site. The duplicated
+- Android **Sessions** settings is now a compact list: YouTube, Instagram and
+  Facebook each show **Signed in** or **Not signed in** with a single **Log in**
+  or **Refresh** button and a **Sign out** action for that site. The duplicated
   cookie summary, the cookies.txt importer and the separate clear-all row were
-  removed; sign-in via the in-app browser is the only cookie path.
-- Android audio companions are named **Save lyrics** and **Fill Tags**, with the
-  card titled **Companion files** and no vendor name in the audio tab. The video
-  companion is **Save subtitles** and always uses YouTube's caption list; Groq is
-  never involved. When a video has no caption tracks the switch is disabled and
-  the card says **No subtitles found for this video**, and a finished download
-  repeats the plain result.
+  removed from that screen; sign-in via the in-app browser is the primary cookie
+  path, while a user-supplied `cookies.txt` import remains available.
+- Android audio companions are named **Get lyrics** and **Fill Tags**, with the
+  card titled **Companion files** and no vendor name in the audio tab. **Get
+  lyrics** verifies lyrics before audio downloads and transliteration no longer
+  needs a Groq key. The video companion is **Save subtitles** and always uses
+  YouTube's caption list; Groq is never involved. When a video has no caption
+  tracks the switch is disabled and the card says **No subtitles found for this
+  video**, and a finished download repeats the plain result.
 - The Android link field now has a clear **X** icon when it holds text, clearing
   both the field and the leftover preview. Its hint is sized to fit the full
   field width instead of being clipped.
@@ -395,12 +435,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The launcher skips free-threaded Python builds (`3.13t`), which have no
   prebuilt wheels for `pydantic-core`, `httptools`, `watchfiles` or `pyyaml`,
   and rebuilds an existing `.venv` that uses one.
-- Groq lyric romanization now spells words instead of translating them. The
-  prompt gives explicit word-level examples (`പുസ്തകം` → `pusthakam`, never
-  "book"; `காதல்` → `kaadhal`, never "love") and tells the model that only the
-  spelling may change, on both the web app and Android. A concrete meaning word
-  that fills a short line is now rejected too, so a one-word translation can no
-  longer slip past the function-word check.
+- Lyric transliteration now spells words phonetically instead of translating
+  them on both web and Android. Aksharamukha target `RomanColloquial` produces
+  plain ASCII Latin (`पुस्तक` → `pustak`, never "book"; `காதல்` → `kaadhal`,
+  never "love"), and per-line checks reject script-retaining, translated or
+  partial output before a `.lrc` is accepted. Groq is no longer called for
+  romanization at all.
 
 ## [3.0.0] - 2026-11-17
 

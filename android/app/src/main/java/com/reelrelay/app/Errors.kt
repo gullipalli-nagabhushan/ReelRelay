@@ -62,7 +62,7 @@ internal fun friendlyError(raw: String?, hasCookies: Boolean): String? {
 
 private fun loginHint(hasCookies: Boolean): String =
     if (hasCookies) {
-        "Your imported cookies may have expired — export cookies.txt again from a logged-in browser."
+        "Your saved session may have expired - sign in again from Settings > Sessions."
     } else {
-        "Import a cookies.txt exported from a logged-in browser to download it."
+        "Sign in from Settings > Sessions, or import a cookies.txt exported from a logged-in browser."
     }

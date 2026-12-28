@@ -36,6 +36,11 @@ from core.download import (
     resolve_lyrics,
 )
 from core.examples import get_examples
+from core.playlist import (
+    build_playlist_summary,
+    is_playlist_url,
+    playlist_numbered_entries,
+)
 from core.progress import progress
 from core.streaming import DownloadError
 from core.utils import (
@@ -50,8 +55,10 @@ from core.ytdlp import (
     ExtractionError,
     UnavailableError,
     build_view,
+    detect_platform,
     get_info,
     is_valid_url,
+    list_playlist,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -276,14 +283,176 @@ async def home(request: Request):
     return templates.TemplateResponse(request=request, name="index.html", context=context)
 
 
+PLAYLIST_READ_ERROR = (
+    "This playlist could not be read. It may be private, empty or unavailable."
+)
+PLAYLIST_SINGLE_ROUTE_ERROR = (
+    "Playlist links open in the playlist preview. Paste the link on the home page instead."
+)
+
+
+def _playlist_media_context(
+    url: str,
+    summary: Any,
+    platform: str | None,
+    sample: Any = None,
+) -> dict[str, Any]:
+    """Shape a playlist summary like the single-video ``media`` dict.
+
+    The top of the preview page (cover, title, channel chip) is shared between
+    single videos and playlists, so the playlist provides the handful of keys
+    that header reads.
+    """
+    title = summary.title or "Playlist"
+    uploader = summary.uploader or ""
+    sample_info = sample if isinstance(sample, dict) else {}
+    ai = ai_lyrics.availability(sample_info) if sample_info else {
+        "enabled": bool(config.AI_LYRICS_ENABLED and config.GROQ_API_KEY and config.FFMPEG_OK),
+        "lyrics_enabled": bool(config.AI_LYRICS_ENABLED and config.GROQ_API_KEY and config.FFMPEG_OK),
+        "tags_enabled": False,
+        "note": (
+            "Transcribes up to %d minutes with Groq Whisper per selected audio entry."
+            % max(1, config.GROQ_MAX_AUDIO_SECONDS // 60)
+            if config.AI_LYRICS_ENABLED and config.GROQ_API_KEY and config.FFMPEG_OK
+            else "Add GROQ_API_KEY to .env and install ffmpeg to enable AI lyrics."
+        ),
+    }
+    return {
+        "title": title,
+        "song_title": title,
+        "artist": uploader or "Playlist",
+        "channel": uploader or "Playlist",
+        "channel_label": "Playlist by" if uploader else "Playlist",
+        "duration_label": summary.duration_label,
+        "duration_formatted": summary.duration_label,
+        "duration": 0,
+        "thumbnail": summary.thumbnail,
+        "webpage_url": summary.webpage_url,
+        "input_url": url,
+        "platform": platform or "",
+        "platform_label": PLATFORM_LABELS.get(platform or "", "Playlist"),
+        "is_music": False,
+        "is_image_post": False,
+        "vertical": False,
+        "preview_available": False,
+        "video_options": [],
+        "audio_options": [],
+        "image_options": [],
+        "image_count": 0,
+        "has_hdr": False,
+        "has_60fps": False,
+        "audio_source": "—",
+        "has_original_audio": False,
+        "max_quality": summary.duration_label,
+        "max_height": 0,
+        "cover_shape_default": "square",
+        "cover_candidates": list(summary.cover_candidates),
+        "lyrics": {"available": False, "synchronized": False, "label": ""},
+        "captions": {"has_any": False, "label": "", "options": []},
+        "ai_lyrics": {
+            "enabled": bool(ai.get("lyrics_enabled")),
+            "lyrics_enabled": bool(ai.get("lyrics_enabled")),
+            "tags_enabled": bool(ai.get("tags_enabled")),
+            "note": ai.get("note") or "",
+        },
+        "ffmpeg_ok": config.FFMPEG_OK,
+        "tags": {
+            "title": title,
+            "artist": uploader,
+            "album": "",
+            "composer": "",
+            "genre": "",
+            "year": "",
+            "track": "",
+            "disc": "",
+            "copyright": "",
+            "publisher": "",
+            "isrc": "",
+        },
+        "has_description": False,
+    }
+
+
 @app.post("/preview", response_class=HTMLResponse)
 async def preview(request: Request, media_url: str = Form(...)):
     url = (media_url or "").strip()
     if not is_valid_url(url):
         return _error_response(
             request,
-            "That does not look like a supported video link.",
-            hint="Paste a YouTube, Instagram or Facebook video, Shorts, Reel or photo-post link.",
+            "That does not look like a supported link.",
+            hint="Paste a video, Short, Reel or playlist link.",
+        )
+
+    if is_playlist_url(url):
+        try:
+            listing = await run_in_threadpool(list_playlist, url)
+        except ExtractionError:
+            listing = None
+        except Exception:  # noqa: BLE001
+            logger.exception("Playlist listing failed for %s", url)
+            return _error_response(
+                request,
+                "The playlist preview could not be built. Please try again.",
+                status_code=500,
+            )
+        if listing is None:
+            return _error_response(
+                request,
+                PLAYLIST_READ_ERROR,
+                status_code=422,
+                hint="Check that the playlist is public and still has videos.",
+            )
+
+        # One short extract tells the picker which heights the playlist really
+        # offers. Like Android, the first three entries are tried and the first
+        # one with a video stream wins; no sample falls back to PLAYLIST_HEIGHTS.
+        sample: dict[str, Any] | None = None
+        for entry in listing.entries[:3]:
+            try:
+                info = await run_in_threadpool(get_info, entry.url)
+                view = await run_in_threadpool(build_view, info)
+            except Exception:  # noqa: BLE001 - one unavailable opener is skipped
+                continue
+            heights = [
+                int(option.get("height") or 0)
+                for option in (view.get("video_options") or view.get("choices") or [])
+            ]
+            if any(height > 0 for height in heights):
+                sample = view
+                break
+
+        summary = build_playlist_summary(listing, sample, config.MAX_VIDEO_HEIGHT)
+        platform = detect_platform(url)
+        entries = playlist_numbered_entries(listing)
+        context = _base_context(request)
+        context.update(
+            {
+                "media": _playlist_media_context(url, summary, platform, sample),
+                "playlist": {
+                    "url": url,
+                    "title": summary.title,
+                    "uploader": summary.uploader,
+                    "duration_label": summary.duration_label,
+                    "thumbnail": summary.thumbnail,
+                    "suggested_filename": sanitize_filename(summary.title, 150),
+                    # SettingsStore.playlistSelectAll is on by default.
+                    "select_all": True,
+                    "entries": entries,
+                    "selected": [entry["url"] for entry in entries],
+                    "total": listing.total,
+                    "shown": len(entries),
+                    "choices": summary.choices,
+                    "video_choices": [
+                        choice for choice in summary.choices if not choice.is_audio
+                    ],
+                    "audio_choices": [
+                        choice for choice in summary.choices if choice.is_audio
+                    ],
+                },
+            }
+        )
+        return templates.TemplateResponse(
+            request=request, name="preview.html", context=context
         )
 
     try:
@@ -319,6 +488,11 @@ async def preview_stream(request: Request, url: str = Query(..., min_length=3)):
     """
     if not is_valid_url(url):
         return PlainTextResponse("Not a supported video URL.", status_code=400)
+    if is_playlist_url(url):
+        return PlainTextResponse(
+            "Playlist links cannot be streamed inline. Open the playlist preview instead.",
+            status_code=400,
+        )
 
     if not _acquire_slot():
         return PlainTextResponse(
@@ -389,6 +563,10 @@ async def preview_stream(request: Request, url: str = Query(..., min_length=3)):
 async def api_info(request: Request, url: str = Query(..., min_length=3)):
     if not is_valid_url(url):
         return JSONResponse({"ok": False, "error": "Not a supported video URL."}, status_code=400)
+    if is_playlist_url(url):
+        return JSONResponse(
+            {"ok": False, "error": PLAYLIST_SINGLE_ROUTE_ERROR}, status_code=400
+        )
     try:
         info = await run_in_threadpool(get_info, url)
         view = await run_in_threadpool(build_view, info)
@@ -411,6 +589,10 @@ async def api_prepare(
     container: str | None = Query(None, pattern="^(mp4|webm|mkv|m4v)$"),
     profile: str | None = Query(None, max_length=24),
     format_id: str | None = Query(None, max_length=24),
+    format_selector: str | None = Query(None, max_length=200),
+    merge_to: str | None = Query(None, pattern="^(mp4|webm|mkv|m4v)$"),
+    extract_audio_format: str | None = Query(None, pattern="^(mp3|m4a|flac|wav)$"),
+    extract_audio_bitrate: int = Query(0, ge=0, le=512),
     embed_tags: bool = Query(True),
     embed_cover: bool = Query(True),
     cover_shape: str = Query("auto", pattern="^(auto|landscape|portrait|square)$"),
@@ -434,6 +616,10 @@ async def api_prepare(
 ):
     if not is_valid_url(url):
         return JSONResponse({"ok": False, "error": "Not a supported video URL."}, status_code=400)
+    if is_playlist_url(url):
+        return JSONResponse(
+            {"ok": False, "error": PLAYLIST_SINGLE_ROUTE_ERROR}, status_code=400
+        )
 
     token = (token or "").strip()[:64]
     tags = _collect_tags(
@@ -450,6 +636,10 @@ async def api_prepare(
             container=container,
             profile=profile,
             format_id=format_id,
+            format_selector=format_selector,
+            merge_to=merge_to,
+            extract_audio_format=extract_audio_format,
+            extract_audio_bitrate=extract_audio_bitrate,
             tags=tags,
             embed_tags=embed_tags,
             embed_cover=embed_cover,
@@ -484,6 +674,10 @@ async def api_prepare(
         "container": container,
         "profile": profile,
         "format_id": format_id,
+        "format_selector": format_selector,
+        "merge_to": merge_to,
+        "extract_audio_format": extract_audio_format,
+        "extract_audio_bitrate": extract_audio_bitrate or None,
         "embed_tags": "1" if embed_tags else "0",
         "embed_cover": "1" if embed_cover else "0",
         "cover_shape": cover_shape,
@@ -500,6 +694,20 @@ async def api_prepare(
     download_url = f"/download?{query}"
 
     summary = plan.summary()
+    if plan.kind == "audio" and lyrics_sidecar and not summary.get("lyrics_sidecar"):
+        label = str((summary.get("lyrics") or {}).get("label") or "").strip()
+        message = label or "No lyrics were found for this track."
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": (
+                    f"{message} Untick Get lyrics to download the audio without a .lrc file."
+                ),
+                "lyrics": summary.get("lyrics") or {},
+            },
+            status_code=422,
+        )
+
     sidecar_params = {
         "url": url,
         "ai": "1" if ai_lyrics else "0",
@@ -562,6 +770,10 @@ async def api_lyrics(
         return JSONResponse(
             {"ok": False, "error": "Not a supported video URL."}, status_code=400
         )
+    if is_playlist_url(url):
+        return JSONResponse(
+            {"ok": False, "error": PLAYLIST_SINGLE_ROUTE_ERROR}, status_code=400
+        )
 
     tags = _collect_tags(
         title, artist, album, composer, genre, year, track, disc, copyright, publisher, isrc
@@ -611,6 +823,10 @@ async def api_tags(
     if not is_valid_url(url):
         return JSONResponse(
             {"ok": False, "error": "Not a supported video URL."}, status_code=400
+        )
+    if is_playlist_url(url):
+        return JSONResponse(
+            {"ok": False, "error": PLAYLIST_SINGLE_ROUTE_ERROR}, status_code=400
         )
 
     tags = _collect_tags(
@@ -672,6 +888,10 @@ async def api_lrc(
         return JSONResponse(
             {"ok": False, "error": "Not a supported video URL."}, status_code=400
         )
+    if is_playlist_url(url):
+        return JSONResponse(
+            {"ok": False, "error": PLAYLIST_SINGLE_ROUTE_ERROR}, status_code=400
+        )
     tags = _collect_tags(
         title, artist, album, composer, genre, year, track, disc, copyright, publisher, isrc
     )
@@ -686,8 +906,9 @@ async def api_lrc(
         )
         # A saved .lrc is meant for singing along, so it always gets timings
         # when Save Lyrics can transcribe, and non-Latin lyrics are spelled
-        # phonetically in English letters. This is transliteration, never
-        # translation; the original text is kept if Groq is unavailable.
+        # phonetically in English letters with Aksharamukha. This is
+        # transliteration, never translation; the original text is kept if the
+        # transliteration service is unavailable.
         if result is not None:
             if ai:
                 result = await run_in_threadpool(
@@ -755,6 +976,10 @@ async def api_subtitles(
         return JSONResponse(
             {"ok": False, "error": "Not a supported video URL."}, status_code=400
         )
+    if is_playlist_url(url):
+        return JSONResponse(
+            {"ok": False, "error": PLAYLIST_SINGLE_ROUTE_ERROR}, status_code=400
+        )
     try:
         info = await run_in_threadpool(get_info, url)
         chosen = await run_in_threadpool(subtitles.find_track, info, lang)
@@ -820,6 +1045,10 @@ async def download(
     container: str | None = Query(None, pattern="^(mp4|webm|mkv|m4v)$"),
     profile: str | None = Query(None, max_length=24),
     format_id: str | None = Query(None, max_length=24),
+    format_selector: str | None = Query(None, max_length=200),
+    merge_to: str | None = Query(None, pattern="^(mp4|webm|mkv|m4v)$"),
+    extract_audio_format: str | None = Query(None, pattern="^(mp3|m4a|flac|wav)$"),
+    extract_audio_bitrate: int = Query(0, ge=0, le=512),
     embed_tags: bool = Query(True),
     embed_cover: bool = Query(True),
     cover_shape: str = Query("auto", pattern="^(auto|landscape|portrait|square)$"),
@@ -843,6 +1072,12 @@ async def download(
 ):
     if not is_valid_url(url):
         return _error_response(request, "Not a supported video URL.")
+    if is_playlist_url(url):
+        return _error_response(
+            request,
+            "Playlist links cannot be downloaded directly. Open the playlist preview and pick videos first.",
+            status_code=400,
+        )
 
     token = (token or "").strip()[:64]
     if token:
@@ -875,6 +1110,10 @@ async def download(
             container=container,
             profile=profile,
             format_id=format_id,
+            format_selector=format_selector,
+            merge_to=merge_to,
+            extract_audio_format=extract_audio_format,
+            extract_audio_bitrate=extract_audio_bitrate,
             tags=tags,
             embed_tags=embed_tags,
             embed_cover=embed_cover,

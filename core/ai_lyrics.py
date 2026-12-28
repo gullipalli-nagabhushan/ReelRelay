@@ -21,7 +21,8 @@ same song repeatedly.
 
 The API key stays on the server. Nothing is sent to Groq for video downloads,
 and audio longer than ``GROQ_MAX_AUDIO_SECONDS`` (10 minutes by default) is
-refused instead of being silently truncated.
+refused instead of being silently truncated. Phonetic transliteration does not
+use Groq: it calls the public Aksharamukha web API instead.
 """
 
 from __future__ import annotations
@@ -58,8 +59,30 @@ _NON_LATIN_MIN = 8
 _NON_LATIN_RATIO = 0.2
 _LRC_PREFIX = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.,]\d{1,3})?\])+)(.*)$")
 _ROMANIZE_CHUNK = 40
+# Script name prefixes reported by unicodedata mapped to Aksharamukha's
+# source script names.
+_AKSHARAMUKHA_SOURCES = {
+    "DEVANAGARI": "Devanagari",
+    "BENGALI": "Bengali",
+    "GURMUKHI": "Gurmukhi",
+    "GUJARATI": "Gujarati",
+    "ORIYA": "Oriya",
+    "TAMIL": "Tamil",
+    "TELUGU": "Telugu",
+    "KANNADA": "Kannada",
+    "MALAYALAM": "Malayalam",
+    "SINHALA": "Sinhala",
+    "ARABIC": "Arabic",
+    "HEBREW": "Hebrew",
+    "THAI": "Thai",
+    "LAO": "Lao",
+    "TIBETAN": "Tibetan",
+    "KHMER": "Khmer (Cambodian)",
+    "MYANMAR": "Burmese (Myanmar)",
+    "CYRILLIC": "Cyrillic (Russian)",
+}
 # Function words that show a line was translated into English instead of
-# spelled phonetically. Used only to reject a bad Groq answer, never to edit it.
+# spelled phonetically. Used only to reject a bad answer, never to edit it.
 _ENGLISH_STOPWORDS = frozenset(
     {
         "the", "a", "an", "and", "or", "but", "is", "are", "was", "were",
@@ -87,25 +110,6 @@ _ENGLISH_MEANINGS = frozenset(
         "lonely", "loneliness", "happiness", "sorrow", "tears", "rainbow",
         "firefly", "mountain", "river", "garden", "village", "motherland",
     }
-)
-_ROMANIZE_SYSTEM = (
-    "You convert song lyrics into Latin letters (the English alphabet) exactly "
-    "as they sound when sung. This is transliteration, not translation: every "
-    "word keeps its original language and meaning, only its spelling changes. "
-    "Never replace a word with its English meaning, never explain, and never "
-    "add, drop or reorder words. Word-by-word examples: Tamil \"காதல்\" becomes "
-    "\"kaadhal\" (never \"love\"); Malayalam \"പുസ്തകം\" becomes \"pusthakam\" "
-    "(never \"book\"); Telugu \"పుస్తకం\" becomes \"pusthakam\" (never "
-    "\"book\"); Hindi \"दिल\" becomes \"dil\" (never \"heart\"); Tamil \"காதல் "
-    "என்பது ஒரு பூ\" becomes \"kaadhal enbadhu oru poo\", never \"love is a "
-    "flower\". If a word has an obvious English meaning, still write how it "
-    "sounds, not the meaning. Keep English or already Latin-script words "
-    "unchanged, and keep [unclear] markers. Return one JSON object with a "
-    "\"lines\" array that has exactly one string for every input line, in the "
-    "same order. When the input also has a \"synced\" array, return a "
-    "\"synced\" array with exactly one string for every input synced line, in "
-    "the same order. Keep blank lines blank. Never merge or split lines. If a "
-    "word cannot be romanized, keep it as written."
 )
 _TAG_FIELDS = (
     "title",
@@ -1125,7 +1129,7 @@ def _preserves_words(raw: str, formatted: str, *, per_line: bool = False) -> boo
 
 
 # --------------------------------------------------------------------------- #
-# Phonetic romanization (GPT OSS 20B)
+# Phonetic transliteration (Aksharamukha)
 # --------------------------------------------------------------------------- #
 
 
@@ -1145,25 +1149,54 @@ def _needs_romanization(text: str) -> bool:
     )
 
 
-def _romanized_lines(value: Any, original: list[str]) -> list[str] | None:
-    """Accept a romanization only when it returns one line per input line."""
-    if not isinstance(value, list) or len(value) != len(original):
-        return None
-    output: list[str] = []
-    for source, item in zip(original, value):
-        text = str(item or "").strip()
-        if source.strip() and not text:
-            return None
-        output.append(text if source.strip() else "")
-    return output
-
-
 def _has_non_latin(text: str) -> bool:
     return any(
         not unicodedata.name(char, "").startswith("LATIN")
         for char in str(text or "")
         if char.isalpha()
     )
+
+
+def _line_looks_translated(source: str, output: str) -> bool:
+    """Per-line translation check.
+
+    A whole-song check could accept a few translated lines as long as most of
+    the answer was phonetic. A single translated line is still wrong, so each
+    line is checked on its own before the answer is accepted.
+    """
+    if not _has_non_latin(source):
+        return False
+    text = str(output or "").casefold()
+    words = re.findall(r"[a-zA-Z']+", text)
+    if not words:
+        return False
+    source_latin = set(re.findall(r"[a-zA-Z']+", str(source).casefold()))
+    stop_hits = sum(
+        1 for word in words if word in _ENGLISH_STOPWORDS and word not in source_latin
+    )
+    meaning_hits = sum(
+        1 for word in words if word in _ENGLISH_MEANINGS and word not in source_latin
+    )
+    if stop_hits >= 2 or meaning_hits >= 2:
+        return True
+    if meaning_hits == 1 and len(words) <= 2:
+        return True
+    # "I love you" has only two stopwords but is clearly English prose.
+    if len(words) >= 2 and stop_hits / len(words) >= 0.5:
+        return True
+    return False
+
+
+def _line_needs_repair(source: str, output: str) -> bool:
+    """True when a romanized line kept its script or was translated."""
+    if not str(source or "").strip():
+        return False
+    text = str(output or "").strip()
+    if not text:
+        return True
+    if _has_non_latin(text):
+        return True
+    return _line_looks_translated(source, text)
 
 
 def _looks_translated(original: list[str], output: list[str]) -> bool:
@@ -1182,23 +1215,7 @@ def _looks_translated(original: list[str], output: list[str]) -> bool:
         if not _has_non_latin(source):
             continue
         checked += 1
-        text = str(value).casefold()
-        words = re.findall(r"[a-zA-Z']+", text)
-        if not words:
-            continue
-        stop_hits = sum(1 for word in words if word in _ENGLISH_STOPWORDS)
-        # A word the source already spells in Latin is a real loanword, not a
-        # translation, so it never counts against the answer.
-        meaning_hits = sum(
-            1
-            for word in words
-            if word in _ENGLISH_MEANINGS and word not in source.casefold()
-        )
-        if stop_hits >= 2:
-            flagged += 1
-        elif meaning_hits >= 2 or (
-            meaning_hits == 1 and len(words) <= 2
-        ):
+        if _line_looks_translated(source, value):
             flagged += 1
     if not checked or not flagged:
         return False
@@ -1207,15 +1224,112 @@ def _looks_translated(original: list[str], output: list[str]) -> bool:
     return flagged >= 2 and flagged / checked >= 0.15
 
 
-def _romanize_chunked(
-    values: list[str], key: str, hint: str
-) -> list[str] | None:
-    """Romanize in small batches so a long song never truncates the answer.
+def _dominant_script_source(text: str) -> str | None:
+    """Aksharamukha source script for the dominant non-Latin script in [text]."""
+    counts: dict[str, int] = {}
+    for char in str(text or ""):
+        if not char.isalpha():
+            continue
+        name = unicodedata.name(char, "")
+        prefix = name.split(" ", 1)[0] if name else ""
+        source = _AKSHARAMUKHA_SOURCES.get(prefix)
+        if source:
+            counts[source] = counts.get(source, 0) + 1
+    if not counts:
+        return None
+    return max(counts, key=counts.get)
 
-    Only non-blank lines are sent. A model tends to drop blank lines when it
-    counts, which used to look like a short answer and forced the caller to
-    keep the original text. The blanks are put back from the input afterwards,
-    so one blank line can never fail a whole song.
+
+def _aksharamukha(source: str, text: str) -> str | None:
+    """One Aksharamukha web API transliteration; ``None`` on failure."""
+    params = {
+        "source": source,
+        "target": config.AKSHARAMUKHA_TARGET,
+        "text": text,
+    }
+    headers = {"Accept": "text/plain", "User-Agent": "ReelRelay"}
+    last_error: object = None
+    for attempt in range(3):
+        try:
+            with httpx.Client(
+                timeout=config.AKSHARAMUKHA_TIMEOUT,
+                follow_redirects=True,
+            ) as client:
+                response = client.get(
+                    config.AKSHARAMUKHA_API_URL, params=params, headers=headers
+                )
+        except httpx.HTTPError as exc:
+            last_error = exc
+            logger.info("Aksharamukha request failed: %s", exc)
+        else:
+            if response.status_code < 400:
+                return response.text
+            last_error = f"HTTP {response.status_code}"
+            logger.info("Aksharamukha returned HTTP %s", response.status_code)
+            if response.status_code not in (408, 429, 500, 502, 503, 504):
+                return None
+        if attempt < 2:
+            time.sleep(1.0 * (attempt + 1))
+    logger.info("Aksharamukha transliteration failed: %s", last_error)
+    return None
+
+
+def _transliterate_lines(lines: list[str]) -> list[str] | None:
+    """Spell non-blank lines in Latin letters with Aksharamukha.
+
+    Lines are grouped by their source script so one request handles the whole
+    song in the usual case. The reply must keep the same line count; otherwise
+    the whole answer is rejected and the caller keeps the original lyrics.
+    """
+    output: list[str] = []
+    pending: list[str] = []
+    pending_source: str | None = None
+
+    def flush() -> bool:
+        nonlocal pending, pending_source
+        if not pending:
+            return True
+        source = pending_source
+        if source is None:
+            output.extend(pending)
+            pending = []
+            return True
+        reply = _aksharamukha(source, "\n".join(pending))
+        if reply is None:
+            return False
+        reply = reply.replace("\r\n", "\n").replace("\r", "\n")
+        converted = reply.split("\n")
+        if len(converted) != len(pending):
+            logger.info("Aksharamukha returned an unexpected line count")
+            return False
+        output.extend(line.strip() for line in converted)
+        pending = []
+        return True
+
+    for line in lines:
+        if not str(line).strip():
+            continue
+        source = _dominant_script_source(line)
+        if source != pending_source or len(pending) >= _ROMANIZE_CHUNK:
+            if not flush():
+                return None
+            pending_source = source
+        pending.append(line)
+    if not flush():
+        return None
+    if len(output) != len(lines):
+        return None
+    return output
+
+
+def _romanize_chunked(values: list[str]) -> list[str] | None:
+    """Transliterate in small batches and keep blank lines untouched.
+
+    Only non-blank lines are sent; the blanks are put back afterwards so one
+    blank line can never fail a whole song. Every returned line is checked: a
+    line left in the original script or shaped like an English translation is
+    retried, and if it still fails the whole answer is rejected rather than
+    saving a mixed or partial transliteration.
     """
     wanted = [index for index, line in enumerate(values) if line.strip()]
     if not wanted:
@@ -1225,28 +1339,32 @@ def _romanize_chunked(
     for start in range(0, len(wanted), _ROMANIZE_CHUNK):
         indexes = wanted[start : start + _ROMANIZE_CHUNK]
         chunk = [values[index] for index in indexes]
-        try:
-            content = _chat(
-                [
-                    {"role": "system", "content": _ROMANIZE_SYSTEM},
-                    {
-                        "role": "user",
-                        "content": hint
-                        + "Transliterate each line into English letters. "
-                        "Keep the original language and word order; never translate.\n"
-                        + json.dumps({key: chunk}, ensure_ascii=False),
-                    },
-                ],
-                reasoning_effort="low",
-            )
-            data = _json_object(content)
-        except GroqError as exc:
-            logger.info("Lyrics romanization failed: %s", exc)
-            return None
-        mapped = _romanized_lines(data.get(key), chunk)
+        mapped = _transliterate_lines(chunk)
         if mapped is None:
-            logger.info("Lyrics romanization returned an unexpected line count")
             return None
+        attempts = 0
+        while True:
+            bad = [
+                position
+                for position, (source, value) in enumerate(zip(chunk, mapped))
+                if _line_needs_repair(source, value)
+            ]
+            if not bad:
+                break
+            if attempts >= 2:
+                logger.info(
+                    "Lyrics transliteration still had translated or "
+                    "original-script lines after retry; keeping the original "
+                    "lyrics"
+                )
+                return None
+            attempts += 1
+            repaired_sources = [chunk[position] for position in bad]
+            repaired = _transliterate_lines(repaired_sources)
+            if repaired is None:
+                return None
+            for position, value in zip(bad, repaired):
+                mapped[position] = value
         converted.extend(mapped)
 
     output: list[str] = []
@@ -1264,18 +1382,13 @@ def romanize(result: lyrics.Result) -> lyrics.Result:
     """Turn non-Latin lyrics into phonetic Latin letters without translating.
 
     This is how the words are read, not what they mean: each line is spelled
-    with English letters so a listener can sing along. The language is
-    preserved. A missing key, a failed request, a translation-shaped answer or
+    with English letters so a listener can sing along. Transliteration uses
+    Aksharamukha, not Groq. A failed request, a translation-shaped answer or
     an unexpected line count keeps the original lyrics rather than losing text.
     The shared lyrics cache is never modified, so an embedded copy can stay in
     the original script.
     """
-    if (
-        not result.available
-        or not config.AI_LYRICS_ENABLED
-        or not config.GROQ_API_KEY
-        or not _needs_romanization(result.plain)
-    ):
+    if not result.available or not _needs_romanization(result.plain):
         return result
 
     plain_lines = result.plain.split("\n")
@@ -1291,15 +1404,14 @@ def romanize(result: lyrics.Result) -> lyrics.Result:
                 synced_prefixes.append("")
                 synced_lines.append(line)
 
-    hint = f"Language: {result.language}\n" if result.language else ""
-    romanized = _romanize_chunked(plain_lines, "lines", hint)
+    romanized = _romanize_chunked(plain_lines)
     if romanized is None:
         return result
     if _looks_translated(plain_lines, romanized) or _needs_romanization(
         "\n".join(romanized)
     ):
         logger.info(
-            "Lyrics romanization looked like a translation; keeping the original"
+            "Lyrics transliteration looked like a translation; keeping the original"
         )
         return result
 
@@ -1309,8 +1421,8 @@ def romanize(result: lyrics.Result) -> lyrics.Result:
         synced_used = [line.strip() for line in synced_lines if line.strip()]
         if synced_used == plain_used:
             # Save Lyrics builds the timed file from the same description
-            # lines, so reuse the phonetic answer instead of paying for a
-            # second request (and risking the per-minute limit).
+            # lines, so reuse the phonetic answer instead of sending another
+            # request.
             roman_used = [line for line in romanized if line.strip()]
             mapped: list[str] = []
             next_used = 0
@@ -1324,7 +1436,7 @@ def romanize(result: lyrics.Result) -> lyrics.Result:
                 prefix + text for prefix, text in zip(synced_prefixes, mapped)
             )
         else:
-            mapped = _romanize_chunked(synced_lines, "synced", hint)
+            mapped = _romanize_chunked(synced_lines)
             if mapped is None:
                 logger.info(
                     "Synced lyrics romanization failed; keeping the untimed "

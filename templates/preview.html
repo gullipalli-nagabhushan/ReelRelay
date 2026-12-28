@@ -120,14 +120,20 @@
     </section>
     {% endif %}
 
+    {% set is_playlist = playlist is defined and playlist %}
     <section class="download-card">
         <header class="download-header">
             <div>
                 <p class="section-kicker"><i class="bi bi-download"></i> Downloads</p>
-                <h2>Choose a format</h2>
+                <h2>{% if is_playlist %}Download the playlist{% else %}Choose a format{% endif %}</h2>
                 <p class="download-sub">
+                    {% if is_playlist %}
+                    Pick the videos to include, then choose one quality rule applied to every
+                    selected video. Files download one by one and stream directly to your device.
+                    {% else %}
                     Files stream directly to your device. Larger formats may take a few seconds to produce
                     their first bytes while ffmpeg prepares them.
+                    {% endif %}
                 </p>
             </div>
             <div class="stream-badge">
@@ -147,7 +153,56 @@
         </div>
         {% endif %}
 
-        {% if media.audio_options or media.captions.has_any %}
+        {% if is_playlist %}
+        {% set playlist_count = playlist.entries|length %}
+        <section class="playlist-picker" id="playlistPicker"
+                 data-url="{{ playlist.url }}"
+                 data-title="{{ playlist.title }}"
+                 data-uploader="{{ playlist.uploader }}"
+                 data-suggested-filename="{{ playlist.suggested_filename }}"
+                 data-total="{{ playlist_count }}"
+                 aria-labelledby="playlistHeading">
+            <div class="playlist-head">
+                <div>
+                    <p class="section-kicker"><i class="bi bi-collection-play"></i> Playlist videos</p>
+                    <h3 id="playlistHeading">Choose which videos to download</h3>
+                    <p class="playlist-summary" id="playlistSummary" role="status">
+                        {% if playlist_count == 0 %}No videos selected · tick at least one{% elif playlist.select_all %}All {{ playlist_count }} videos selected · choose a quality below{% else %}{{ playlist.selected|length }} of {{ playlist_count }} selected · choose a quality below{% endif %}
+                    </p>
+                </div>
+                {% if playlist_count > 1 %}
+                <label class="switch-row playlist-select-all" id="playlistSelectAllRow">
+                    <input type="checkbox" id="playlistSelectAll"{% if playlist.select_all %} checked{% endif %}>
+                    <span class="switch-ui" aria-hidden="true"></span>
+                    <span>Select all</span>
+                </label>
+                {% endif %}
+            </div>
+            {% if playlist.entries %}
+            <div class="playlist-list" id="playlistEntries">
+                {% for entry in playlist.entries %}
+                <label class="playlist-entry" data-url="{{ entry.url }}" data-position="{{ entry.position }}">
+                    <input type="checkbox" class="playlist-entry-check"
+                           value="{{ entry.url }}"
+                           data-url="{{ entry.url }}"
+                           data-title="{{ entry.title }}"
+                           {% if entry.url in playlist.selected %}checked{% endif %}>
+                    <span class="switch-ui" aria-hidden="true"></span>
+                    <span class="playlist-entry-body">
+                        <span class="playlist-entry-title">{{ entry.position }}. {{ entry.title }}</span>
+                        {% if entry.duration_label %}<span class="playlist-entry-duration">{{ entry.duration_label }}</span>{% endif %}
+                    </span>
+                </label>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="playlist-empty">No videos selected · tick at least one</p>
+            {% endif %}
+            <p class="playlist-error" id="playlistError" role="alert" hidden></p>
+        </section>
+        {% endif %}
+
+        {% if media.audio_options or media.captions.has_any or (is_playlist and playlist.audio_choices) %}
         <section class="extras-panel" id="extrasPanel" aria-labelledby="extrasHeading">
             <div class="extras-head">
                 <div>
@@ -161,17 +216,19 @@
                 </div>
             </div>
             <div class="extras-body">
-                {% if media.audio_options %}
+                {% if media.audio_options or (is_playlist and playlist.audio_choices) %}
                 <div class="extras-group" id="lyricsExtras" hidden>
                     <p class="extras-group-title">Audio downloads</p>
                     <label class="switch-row">
                         <input type="checkbox" id="lyricsSidecar">
                         <span class="switch-ui" aria-hidden="true"></span>
-                        <span>Save lyrics as a phonetic <strong>.lrc</strong></span>
+                        <span>Get lyrics as a phonetic <strong>.lrc</strong></span>
                     </label>
                     <p class="extras-sub" style="margin: 6px 0 0 34px;">
-                        The song’s own language is spelled in English letters
-                        (<em>kaadhal</em>, not “love”). The words are transliterated, never translated.
+                        Lyrics are retrieved and checked before the audio downloads; the
+                        <strong>.lrc</strong> is saved with it only when they are found. The song’s own
+                        language is spelled in English letters (<em>kaadhal</em>, not “love”). The words
+                        are transliterated, never translated.
                     </p>
                 </div>
                 {% endif %}
@@ -208,23 +265,23 @@
         </section>
         {% endif %}
 
-        {% set active_tab = 'video' if media.video_options else ('audio' if media.audio_options else 'images') %}
+        {% set active_tab = 'video' if (media.video_options or (is_playlist and playlist.video_choices)) else ('audio' if (media.audio_options or (is_playlist and playlist.audio_choices)) else 'images') %}
         <ul class="nav nav-pills download-tabs" id="downloadTabs" role="tablist">
-            {% if media.video_options %}
+            {% if media.video_options or (is_playlist and playlist.video_choices) %}
             <li class="nav-item" role="presentation">
                 <button class="nav-link{% if active_tab == 'video' %} active{% endif %}" id="videoTabButton" data-bs-toggle="pill" data-bs-target="#videoTab"
                         type="button" role="tab" aria-controls="videoTab" aria-selected="{{ 'true' if active_tab == 'video' else 'false' }}">
                     <i class="bi bi-camera-video"></i> Video
-                    <span class="tab-count">{{ media.video_options|length }}</span>
+                    <span class="tab-count">{{ (playlist.video_choices|length) if is_playlist else (media.video_options|length) }}</span>
                 </button>
             </li>
             {% endif %}
-            {% if media.audio_options %}
+            {% if media.audio_options or (is_playlist and playlist.audio_choices) %}
             <li class="nav-item" role="presentation">
                 <button class="nav-link{% if active_tab == 'audio' %} active{% endif %}" id="audioTabButton" data-bs-toggle="pill" data-bs-target="#audioTab"
                         type="button" role="tab" aria-controls="audioTab" aria-selected="{{ 'true' if active_tab == 'audio' else 'false' }}">
                     <i class="bi bi-music-note-beamed"></i> Audio &amp; tags
-                    <span class="tab-count">{{ media.audio_options|length }}</span>
+                    <span class="tab-count">{{ (playlist.audio_choices|length) if is_playlist else (media.audio_options|length) }}</span>
                 </button>
             </li>
             {% endif %}
@@ -241,7 +298,58 @@
 
         <div class="tab-content download-tab-content">
             <div class="tab-pane fade{% if active_tab == 'video' %} show active{% endif %}" id="videoTab" role="tabpanel" aria-labelledby="videoTabButton">
-                {% if media.video_options %}
+                {% if is_playlist %}
+                {% if playlist.video_choices %}
+                <div class="playlist-rules option-list" id="playlistVideoRules">
+                    {% for choice in playlist.video_choices %}
+                    <div class="option-row{% if choice.recommended %} is-recommended{% endif %}">
+                        <div class="option-quality">
+                            <span class="quality-tier">{{ choice.label }}</span>
+                            <span class="quality-res">{{ media.platform_label }}</span>
+                        </div>
+                        <div class="option-body">
+                            <div class="chip-row">
+                                <span class="chip chip-strong">Every selected video</span>
+                                <span class="chip">One by one</span>
+                            </div>
+                            <p class="option-note">
+                                {{ choice.detail }}
+                                {% if choice.recommended %}<span class="badge-recommended ms-1">Recommended</span>{% endif %}
+                            </p>
+                        </div>
+                        <button type="button"
+                                class="btn btn-download download-trigger playlist-rule-trigger"
+                                data-rule="1"
+                                data-kind="{{ choice.kind }}"
+                                data-profile="{{ choice.profile or '' }}"
+                                data-height="{{ choice.height }}"
+                                data-container="{{ choice.merge_to or '' }}"
+                                data-format-selector="{{ choice.format_selector }}"
+                                data-merge-to="{{ choice.merge_to or '' }}"
+                                data-extract-audio-format="{{ choice.extract_audio_format or '' }}"
+                                data-extract-audio-bitrate="{{ choice.extract_audio_bitrate }}"
+                                data-quality="{{ choice.detail }}"
+                                data-label="{{ choice.label }}"
+                                data-size="{{ playlist_count }} videos">
+                            <i class="bi bi-download"></i>
+                            <span>Download</span>
+                        </button>
+                    </div>
+                    {% endfor %}
+                </div>
+                <p class="tab-footnote">
+                    <i class="bi bi-info-circle"></i>
+                    Every selected video uses this same rule; if one video lacks that height the rule
+                    falls back to the next best stream for it.
+                </p>
+                {% else %}
+                <div class="empty-state">
+                    <i class="bi bi-camera-video-off"></i>
+                    <h3>No video rules available</h3>
+                    <p>This playlist did not expose a downloadable video stream.</p>
+                </div>
+                {% endif %}
+                {% elif media.video_options %}
                 <div class="option-list">
                     {% for option in media.video_options %}
                     <div class="option-row{% if option.recommended %} is-recommended{% endif %}">
@@ -430,7 +538,61 @@
                     </p>
                 </div>
 
-                {% if media.audio_options %}
+                {% if is_playlist %}
+                {% if playlist.audio_choices %}
+                <div class="audio-grid playlist-audio-rules" id="playlistAudioRules">
+                    {% for choice in playlist.audio_choices %}
+                    <article class="audio-card playlist-audio-card{% if choice.recommended %} is-recommended{% endif %}">
+                        <header class="audio-head">
+                            <div>
+                                <span class="audio-format">{{ choice.label }}</span>
+                                <span class="audio-detail">{{ choice.detail }}</span>
+                            </div>
+                            {% if choice.recommended %}<span class="badge-recommended">Recommended</span>{% endif %}
+                        </header>
+                        <p class="audio-desc">
+                            One quality rule applied to every selected video; entries download one by one.
+                        </p>
+                        <div class="chip-row">
+                            <span class="chip chip-strong">Every selected video</span>
+                            <span class="chip">One by one</span>
+                        </div>
+                        <div class="audio-foot">
+                            <span class="audio-size">{{ playlist_count }} videos</span>
+                            <button type="button"
+                                    class="btn btn-download download-trigger playlist-rule-trigger"
+                                    data-rule="1"
+                                    data-kind="{{ choice.kind }}"
+                                    data-profile="{{ choice.profile or '' }}"
+                                    data-height="{{ choice.height }}"
+                                    data-container="{{ choice.merge_to or '' }}"
+                                    data-format-selector="{{ choice.format_selector }}"
+                                    data-merge-to="{{ choice.merge_to or '' }}"
+                                    data-extract-audio-format="{{ choice.extract_audio_format or '' }}"
+                                    data-extract-audio-bitrate="{{ choice.extract_audio_bitrate }}"
+                                    data-quality="{{ choice.detail }}"
+                                    data-label="{{ choice.label }}"
+                                    data-size="{{ playlist_count }} videos">
+                                <i class="bi bi-download"></i>
+                                <span>Download</span>
+                            </button>
+                        </div>
+                    </article>
+                    {% endfor %}
+                </div>
+                <p class="tab-footnote">
+                    <i class="bi bi-info-circle"></i>
+                    Audio rules are converted per selected video; the original stream is a byte-for-byte
+                    copy, while MP3, M4A, FLAC and WAV are re-encoded by ffmpeg.
+                </p>
+                {% else %}
+                <div class="empty-state">
+                    <i class="bi bi-music-note"></i>
+                    <h3>No audio rules available</h3>
+                    <p>This playlist did not expose a usable audio stream.</p>
+                </div>
+                {% endif %}
+                {% elif media.audio_options %}
                 {% if not media.has_original_audio %}
                 <div class="notice">
                     <i class="bi bi-info-circle"></i>
@@ -793,6 +955,10 @@
         const subtitleExtrasGroup = document.getElementById('subtitleExtrasGroup');
         const player = document.getElementById('inlinePreview');
         const previewFallback = document.getElementById('previewFallback');
+        const playlistPicker = document.getElementById('playlistPicker');
+        const playlistSummaryEl = document.getElementById('playlistSummary');
+        const playlistSelectAll = document.getElementById('playlistSelectAll');
+        const playlistErrorEl = document.getElementById('playlistError');
         const lyricsCache = new Map();
 
         const fieldIds = [
@@ -816,6 +982,9 @@
         let subtitleSuffix = '';
         let preparedParams = null;
         let preparedBaseName = '';
+        let confirmMode = 'single';
+        let batchToken = null;
+        let batchRunning = false;
         let pollTimer = null;
         let clockTimer = null;
         let autoHide = null;
@@ -1065,6 +1234,9 @@
             subtitleSuffix = '';
             preparedParams = null;
             preparedBaseName = '';
+            confirmMode = 'single';
+            batchToken = null;
+            batchRunning = false;
             if (confirmFilename) confirmFilename.value = '';
             if (confirmFilenameExt) confirmFilenameExt.textContent = '';
             if (lastButton) {
@@ -1117,6 +1289,7 @@
         }
 
         function showConfirm(data, button) {
+            confirmMode = 'single';
             const plan = (data && data.plan) || {};
             downloadUrl = data && data.download_url ? data.download_url : null;
             lrcUrl = data && data.lrc_url ? data.lrc_url : null;
@@ -1238,6 +1411,10 @@
         }
 
         function beginDownload() {
+            if (confirmMode === 'playlist') {
+                runPlaylistBatch(lastButton);
+                return;
+            }
             if (!downloadUrl || !lastButton) {
                 hideOverlay();
                 return;
@@ -1268,29 +1445,22 @@
                 fallbackEl.hidden = false;
             }
             triggerDownload(downloadUrl);
-            // Sidecars are separate downloads so the audio/video container stays
-            // untouched. Small delays keep the browser from cancelling one of
-            // the parallel saves; Chrome may ask once to allow multiple files.
+            // Sidecars are separate downloads so the audio/video container
+            // stays untouched. Trigger them immediately inside the same click
+            // gesture: browsers drop downloads started from a delayed timer
+            // because the user activation has already expired, which made the
+            // .lrc silently fail to save. The buttons shown after completion
+            // remain as a fallback if the browser asks to allow multiple files.
             if (lrcUrl) {
-                setTimeout(
-                    () => triggerDownload(lrcUrl, true, sidecarName(lrcUrl, lrcName)),
-                    700
-                );
+                triggerDownload(lrcUrl, true, sidecarName(lrcUrl, lrcName));
             }
             if (subtitleUrl) {
-                setTimeout(
-                    () => triggerDownload(
-                        subtitleUrl,
-                        true,
-                        sidecarName(subtitleUrl, subtitleName)
-                    ),
-                    1500
-                );
+                triggerDownload(subtitleUrl, true, sidecarName(subtitleUrl, subtitleName));
             }
             if (lrcUrl) {
                 window.ReelRelay.toast(
-                    'Lyrics will download separately as a .lrc file.',
-                    'info',
+                    'Lyrics found — the .lrc file is downloading with the audio.',
+                    'success',
                     6000
                 );
             } else if (subtitleUrl) {
@@ -1619,8 +1789,66 @@
             pollTimer = setTimeout(pollProgress, 500);
         }
 
+        // "Get lyrics" must prove lyrics exist before the audio download can
+        // start. Doing this check before /api/prepare means a missing lyrics
+        // lookup never downloads the audio and never produces a broken .lrc.
+        async function verifyLyricsForDownload(button) {
+            if (
+                button.dataset.kind !== 'audio' ||
+                !lyricsSidecarToggle ||
+                !lyricsSidecarToggle.checked
+            ) {
+                return;
+            }
+            const tags = collectTags();
+            const aiWanted = aiLyricsToggle && aiLyricsToggle.checked ? '1' : '0';
+            const cacheKey = [
+                'verify',
+                videoUrl,
+                aiWanted,
+                tags.artist || '',
+                tags.title || '',
+                tags.album || '',
+                tags.composer || '',
+            ].join('|');
+            let result = lyricsCache.get(cacheKey);
+            if (!result) {
+                const params = new URLSearchParams({ url: videoUrl, ai: aiWanted });
+                Object.entries(tags).forEach(([key, value]) => params.set(key, value));
+                let response;
+                let data = {};
+                try {
+                    response = await fetch('/api/lyrics?' + params.toString(), {
+                        headers: { 'Accept': 'application/json' },
+                        cache: 'no-store',
+                    });
+                    data = await response.json();
+                } catch (error) {
+                    throw new Error('Could not check the lyrics. Check your connection and try again.');
+                }
+                if (!response.ok || !data.ok) {
+                    throw new Error((data && data.error) || 'Could not look up lyrics for this track.');
+                }
+                result = data.lyrics || {};
+                lyricsCache.set(cacheKey, result);
+            }
+            applyLyricsResult(result);
+            if (!result.available) {
+                const detail = result.label ? result.label + ' ' : '';
+                throw new Error(
+                    detail +
+                    'No lyrics were found, so the audio was not downloaded. ' +
+                    'Untick Get lyrics to download it without a .lrc file.'
+                );
+            }
+        }
+
         async function startDownload(button) {
             if (busy) return;
+            if (button.classList && button.classList.contains('playlist-rule-trigger')) {
+                openPlaylistDownload(button);
+                return;
+            }
             token = newToken();
             const requestToken = token;
             misses = 0;
@@ -1634,6 +1862,8 @@
             setProgress(null);
 
             try {
+                await verifyLyricsForDownload(button);
+                if (requestToken !== token) return;
                 const params = buildParams(button);
                 preparedParams = params;
                 const response = await fetch('/api/prepare?' + params.toString(), {
@@ -1657,6 +1887,499 @@
                 if (requestToken !== token) return;
                 finishError(error && error.message ? error.message : 'Could not prepare this download.');
             }
+        }
+
+        // ------------------------------------------------------------ //
+        // Playlist picker and sequential batch (mirrors Android)        //
+        // ------------------------------------------------------------ //
+
+        function selectedPlaylistEntries() {
+            return Array.from(document.querySelectorAll('.playlist-entry-check'))
+                .filter((box) => box.checked)
+                .map((box) => ({
+                    url: box.dataset.url || box.value || '',
+                    title: box.dataset.title || '',
+                    position: Number(
+                        (box.closest('.playlist-entry') || {}).dataset
+                            ? box.closest('.playlist-entry').dataset.position
+                            : 0
+                    ) || 0,
+                }))
+                .filter((entry) => entry.url);
+        }
+
+        function setPlaylistError(message) {
+            if (!playlistErrorEl) return;
+            playlistErrorEl.textContent = message || '';
+            playlistErrorEl.hidden = !message;
+        }
+
+        function syncPlaylistSelection() {
+            if (!playlistPicker) return;
+            const boxes = Array.from(document.querySelectorAll('.playlist-entry-check'));
+            const total = Number(playlistPicker.dataset.total || boxes.length) || boxes.length;
+            const chosen = boxes.filter((box) => box.checked).length;
+            if (playlistSummaryEl) {
+                if (total === 0 || chosen === 0) {
+                    playlistSummaryEl.textContent = 'No videos selected · tick at least one';
+                } else if (chosen === total) {
+                    playlistSummaryEl.textContent =
+                        `All ${total} videos selected · choose a quality below`;
+                } else {
+                    playlistSummaryEl.textContent =
+                        `${chosen} of ${total} selected · choose a quality below`;
+                }
+            }
+            if (playlistSelectAll) playlistSelectAll.checked = total > 0 && chosen === total;
+        }
+
+        function setBatchStatus(eyebrow, title, detail, percent) {
+            if (eyebrowEl) {
+                eyebrowEl.innerHTML = '<i class="bi bi-cloud-arrow-down"></i> ' + eyebrow;
+            }
+            if (titleEl) titleEl.textContent = title || '';
+            if (detailEl) detailEl.textContent = detail || '';
+            setProgress(percent == null ? null : percent);
+        }
+
+        function openPlaylistDownload(button) {
+            if (busy || batchRunning || !playlistPicker) return;
+            const entries = selectedPlaylistEntries();
+            if (!entries.length) {
+                setPlaylistError('Select at least one video in the playlist first.');
+                window.ReelRelay.toast(
+                    'Select at least one video in the playlist first.',
+                    'warning',
+                    5000
+                );
+                return;
+            }
+            setPlaylistError('');
+            lastButton = button;
+            busy = true;
+            confirmMode = 'playlist';
+            startedAt = Date.now();
+            if (autoHide) { clearTimeout(autoHide); autoHide = null; }
+            if (progressGroup) progressGroup.hidden = true;
+            if (confirmEl) confirmEl.hidden = false;
+            if (confirmLyricsRow) confirmLyricsRow.hidden = true;
+            if (confirmTagsRow) confirmTagsRow.hidden = true;
+            if (confirmCaptionsRow) confirmCaptionsRow.hidden = true;
+            if (overlay) {
+                overlay.hidden = false;
+                overlay.classList.remove('is-done', 'is-error');
+                overlay.classList.add('is-confirm');
+            }
+            if (confirmTitle) confirmTitle.textContent = 'Ready to download playlist';
+            if (confirmDetail) {
+                const total = Number(playlistPicker.dataset.total || entries.length);
+                confirmDetail.textContent =
+                    `${button.dataset.label || 'Playlist rule'} · ${entries.length} of ${total} selected`;
+            }
+            if (confirmFilename) {
+                confirmFilename.value =
+                    playlistPicker.dataset.suggestedFilename ||
+                    playlistPicker.dataset.title ||
+                    '';
+                confirmFilename.setSelectionRange(
+                    confirmFilename.value.length,
+                    confirmFilename.value.length
+                );
+            }
+            if (confirmFilenameExt) confirmFilenameExt.textContent = '';
+        }
+
+        function playlistEntryParams(button, entry, index, customBase, entryToken) {
+            const params = new URLSearchParams();
+            params.set('url', entry.url);
+            params.set('kind', button.dataset.kind || 'audio');
+            params.set('token', entryToken);
+            if (button.dataset.formatSelector) {
+                params.set('format_selector', button.dataset.formatSelector);
+            }
+            if (button.dataset.mergeTo) params.set('merge_to', button.dataset.mergeTo);
+            if (button.dataset.extractAudioFormat) {
+                params.set('extract_audio_format', button.dataset.extractAudioFormat);
+            }
+            const bitrate = Number(button.dataset.extractAudioBitrate || 0);
+            if (bitrate > 0) params.set('extract_audio_bitrate', String(bitrate));
+            if (button.dataset.height && Number(button.dataset.height) > 0) {
+                params.set('height', button.dataset.height);
+            }
+            if (button.dataset.container) params.set('container', button.dataset.container);
+            if (button.dataset.profile) params.set('profile', button.dataset.profile);
+            if (customBase) params.set('filename', `${customBase} ${index + 1}`);
+            if ((button.dataset.kind || 'audio') === 'audio') {
+                const embedTags = document.getElementById('embedTags');
+                const embedCover = document.getElementById('embedCover');
+                const aiLyrics = document.getElementById('aiLyrics');
+                const aiTags = document.getElementById('aiTags');
+                const coverShape = document.querySelector('input[name="coverShape"]:checked');
+                // Playlist entries carry their own title and channel, like
+                // AudioMeta(title = entry.title, artist = listing.uploader).
+                params.set('title', entry.title || '');
+                params.set('artist', playlistPicker.dataset.uploader || '');
+                params.set('embed_tags', embedTags && !embedTags.checked ? '0' : '1');
+                params.set('embed_cover', embedCover && !embedCover.checked ? '0' : '1');
+                params.set('cover_shape', coverShape ? coverShape.value : 'auto');
+                params.set('ai_lyrics', aiLyrics && aiLyrics.checked ? '1' : '0');
+                params.set('ai_tags', aiTags && aiTags.checked ? '1' : '0');
+                if (lyricsSidecarToggle && lyricsSidecarToggle.checked) {
+                    params.set('lyrics_sidecar', '1');
+                }
+            }
+            if (
+                (button.dataset.kind || 'video') === 'video' &&
+                saveSubtitlesToggle && saveSubtitlesToggle.checked
+            ) {
+                params.set('subtitle', subtitleFormat ? subtitleFormat.value : 'srt');
+                if (subtitleLanguage && subtitleLanguage.value) {
+                    params.set('subtitle_lang', subtitleLanguage.value);
+                }
+            }
+            return params;
+        }
+
+        async function verifyPlaylistLyrics(entries, runToken) {
+            const aiWanted = aiLyricsToggle && aiLyricsToggle.checked ? '1' : '0';
+            for (let index = 0; index < entries.length; index += 1) {
+                if (token !== runToken) return;
+                const entry = entries[index];
+                const position = index + 1;
+                setBatchStatus(
+                    'Checking lyrics',
+                    `Item ${position} of ${entries.length} · ${entry.title}`,
+                    'Looking up lyrics before any audio is downloaded…',
+                    Math.floor((index / entries.length) * 99)
+                );
+                const params = new URLSearchParams({ url: entry.url, ai: aiWanted });
+                if (entry.title) params.set('title', entry.title);
+                const uploader = playlistPicker.dataset.uploader || '';
+                if (uploader) params.set('artist', uploader);
+                let response;
+                let data = {};
+                try {
+                    response = await fetch('/api/lyrics?' + params.toString(), {
+                        headers: { 'Accept': 'application/json' },
+                        cache: 'no-store',
+                    });
+                    data = await response.json();
+                } catch (error) {
+                    throw new Error(
+                        'Could not check the lyrics. Check your connection and try again.'
+                    );
+                }
+                if (token !== runToken) return;
+                if (!response.ok || !data.ok) {
+                    throw new Error(
+                        (data && data.error) || 'Could not look up lyrics for this track.'
+                    );
+                }
+                const result = data.lyrics || {};
+                if (!result.available) {
+                    const detail = result.label ? result.label + ' ' : '';
+                    throw new Error(
+                        detail +
+                        `${entry.title}: no lyrics were found, so the playlist was not ` +
+                        'downloaded. Untick Get lyrics to download it without .lrc files.'
+                    );
+                }
+            }
+        }
+
+        async function trackPlaylistEntry(entryToken, runToken, index, total, entry) {
+            const started = Date.now();
+            let localMisses = 0;
+            while (token === runToken) {
+                let response = null;
+                try {
+                    response = await fetch('/api/progress/' + encodeURIComponent(entryToken), {
+                        headers: { 'Accept': 'application/json' },
+                        cache: 'no-store',
+                    });
+                } catch (error) {
+                    response = null;
+                }
+                if (token !== runToken) return;
+                if (!response || !response.ok) {
+                    localMisses += 1;
+                    if (localMisses >= 12) return;
+                    await new Promise((resolve) => setTimeout(resolve, 600));
+                    continue;
+                }
+                localMisses = 0;
+                let data = {};
+                try { data = await response.json(); } catch (error) { data = {}; }
+                const percent = data.percent == null
+                    ? 0
+                    : Math.max(0, Math.min(100, Number(data.percent) || 0));
+                const mapped = Math.min(
+                    99,
+                    Math.floor(((index + percent / 100) / total) * 100)
+                );
+                const position = index + 1;
+                setBatchStatus(
+                    'Playlist download',
+                    `${position}/${total} · ${Math.round(percent)}% · ` +
+                        `${String(entry.title || '').slice(0, 60)}`,
+                    data.state === 'streaming'
+                        ? 'Your browser is receiving the file. Keep this tab open.'
+                        : (data.state === 'preparing'
+                            ? 'Resolving the media stream…'
+                            : 'Saving to your downloads folder…'),
+                    mapped
+                );
+                if (data.state === 'done') {
+                    setProgress(Math.min(99, Math.floor(((index + 1) / total) * 100)));
+                    setBatchStatus(
+                        'Playlist download',
+                        `Saving ${position}/${total} to your Downloads folder…`,
+                        'Your browser is receiving the file. Keep this tab open.',
+                        Math.min(99, Math.floor(((index + 1) / total) * 100))
+                    );
+                    return;
+                }
+                if (data.state === 'error') {
+                    throw new Error(data.error || 'The download failed.');
+                }
+                // A blocked or abandoned browser download may never start the
+                // stream; do not hold the whole playlist forever on preparing.
+                if (data.state === 'preparing' && Date.now() - started > 15000) return;
+                await new Promise((resolve) => setTimeout(resolve, 600));
+            }
+        }
+
+        function playlistOutcomeSummary(info) {
+            const parts = [];
+            parts.push(
+                `Downloaded ${info.saved} of ${info.total} ${info.kindLabel} to your Downloads folder`
+            );
+            if (info.companions > 0) parts.push(`+${info.companions} companion file(s)`);
+            const lyricsParts = [];
+            if (info.lyricsSaved > 0) lyricsParts.push(`${info.lyricsSaved} saved`);
+            if (info.lyricsMissing > 0) lyricsParts.push(`${info.lyricsMissing} not found`);
+            if (info.lyricsProblems > 0) {
+                lyricsParts.push(`${info.lyricsProblems} need attention`);
+            }
+            if (lyricsParts.length) parts.push('Lyrics: ' + lyricsParts.join(', ') + '.');
+            const subtitleParts = [];
+            if (info.subtitlesSaved > 0) subtitleParts.push(`${info.subtitlesSaved} saved`);
+            if (info.subtitlesMissing > 0) {
+                subtitleParts.push(`${info.subtitlesMissing} not found`);
+            }
+            if (info.subtitlesFailed > 0) {
+                subtitleParts.push(`${info.subtitlesFailed} could not be saved`);
+            }
+            if (subtitleParts.length) {
+                parts.push('Subtitles: ' + subtitleParts.join(', ') + '.');
+            }
+            let message = parts.join(' · ');
+            if (info.failed.length) {
+                let skipped = info.failed.slice(0, 3).join(', ');
+                if (info.failed.length > 3) {
+                    skipped += ` and ${info.failed.length - 3} more`;
+                }
+                message += '. Skipped ' + skipped;
+            }
+            return message;
+        }
+
+        function finishPlaylistBatch(info) {
+            clearTimers();
+            batchRunning = false;
+            batchToken = null;
+            token = null;
+            busy = false;
+            const message = playlistOutcomeSummary(info);
+            setProgress(100);
+            if (overlay) overlay.classList.add('is-done');
+            if (eyebrowEl) {
+                eyebrowEl.innerHTML = '<i class="bi bi-check-circle"></i> Playlist finished';
+            }
+            if (titleEl) {
+                titleEl.textContent =
+                    `Downloaded ${info.saved} of ${info.total} ${info.kindLabel}`;
+            }
+            if (detailEl) detailEl.textContent = message;
+            if (percentEl) percentEl.textContent = '100%';
+            if (speedEl) speedEl.textContent = 'Done';
+            if (etaEl) etaEl.textContent = 'done';
+            if (lastButton) {
+                lastButton.disabled = false;
+                lastButton.classList.remove('is-loading');
+            }
+            showCompanionSaves();
+            window.ReelRelay.toast(
+                `Playlist finished: ${message}`,
+                info.failed.length ? 'warning' : 'success',
+                8000
+            );
+            autoHide = setTimeout(hideOverlay, 10000);
+        }
+
+        async function runPlaylistBatch(button) {
+            if (!button || batchRunning || !playlistPicker) return;
+            const entries = selectedPlaylistEntries();
+            if (!entries.length) {
+                hideOverlay();
+                setPlaylistError('Select at least one video in the playlist first.');
+                return;
+            }
+            batchRunning = true;
+            batchToken = newToken();
+            token = batchToken;
+            const runToken = batchToken;
+            misses = 0;
+            confirmMode = 'single';
+            showOverlay(button);
+            const total = entries.length;
+            const typed = confirmFilename ? confirmFilename.value.trim() : '';
+            const suggested = playlistPicker.dataset.suggestedFilename || '';
+            const rawTitle = playlistPicker.dataset.title || '';
+            const customBase = typed && typed !== suggested && typed !== rawTitle ? typed : '';
+            const audioRequested = (button.dataset.kind || 'audio') === 'audio';
+            const videoRequested = (button.dataset.kind || 'video') === 'video';
+            const lyricsRequested =
+                audioRequested && lyricsSidecarToggle && lyricsSidecarToggle.checked;
+            const subtitlesRequested =
+                videoRequested && saveSubtitlesToggle && saveSubtitlesToggle.checked;
+            let saved = 0;
+            let companions = 0;
+            let lyricsSaved = 0;
+            let lyricsMissing = 0;
+            let lyricsProblems = 0;
+            let subtitlesSaved = 0;
+            let subtitlesMissing = 0;
+            let subtitlesFailed = 0;
+            const failed = [];
+            try {
+                if (lyricsRequested) {
+                    await verifyPlaylistLyrics(entries, runToken);
+                    if (token !== runToken) return;
+                }
+                for (let index = 0; index < entries.length; index += 1) {
+                    if (token !== runToken) return;
+                    const entry = entries[index];
+                    const position = index + 1;
+                    const basePercent = Math.floor((index / total) * 99);
+                    setBatchStatus(
+                        'Playlist download',
+                        `Item ${position} of ${total} · ${entry.title}`,
+                        'Preparing this video…',
+                        basePercent
+                    );
+                    try {
+                        const entryToken = newToken();
+                        const params = playlistEntryParams(
+                            button,
+                            entry,
+                            index,
+                            customBase,
+                            entryToken
+                        );
+                        const response = await fetch('/api/prepare?' + params.toString(), {
+                            headers: { 'Accept': 'application/json' },
+                            cache: 'no-store',
+                        });
+                        let data = {};
+                        try { data = await response.json(); } catch (error) { data = {}; }
+                        if (token !== runToken) return;
+                        if (!response.ok || !data.ok) {
+                            throw new Error(
+                                (data && data.error) || 'Could not prepare this video.'
+                            );
+                        }
+                        const plan = data.plan || {};
+                        const downloadUrlForEntry = data.download_url;
+                        if (!downloadUrlForEntry) throw new Error('Could not prepare this video.');
+                        const lrcUrlForEntry = data.lrc_url || null;
+                        const subtitleUrlForEntry = data.subtitle_url || null;
+                        triggerDownload(downloadUrlForEntry);
+                        if (lrcUrlForEntry) {
+                            triggerDownload(
+                                lrcUrlForEntry,
+                                true,
+                                sidecarName(lrcUrlForEntry, plan.lrc_filename || 'lyrics.lrc')
+                            );
+                            lyricsSaved += 1;
+                            lrcUrl = lrcUrlForEntry;
+                            lrcName = plan.lrc_filename || 'lyrics.lrc';
+                            lrcSuffix = '.lrc';
+                        } else if (lyricsRequested) {
+                            lyricsMissing += 1;
+                        }
+                        if (subtitleUrlForEntry) {
+                            triggerDownload(
+                                subtitleUrlForEntry,
+                                true,
+                                sidecarName(
+                                    subtitleUrlForEntry,
+                                    plan.subtitle_filename || 'subtitles.srt'
+                                )
+                            );
+                            subtitlesSaved += 1;
+                            subtitleUrl = subtitleUrlForEntry;
+                            subtitleName = plan.subtitle_filename || 'subtitles.srt';
+                        } else if (subtitlesRequested) {
+                            subtitlesMissing += 1;
+                        }
+                        await trackPlaylistEntry(entryToken, runToken, index, total, entry);
+                        if (token !== runToken) return;
+                        saved += 1;
+                        companions +=
+                            (lrcUrlForEntry ? 1 : 0) + (subtitleUrlForEntry ? 1 : 0);
+                    } catch (error) {
+                        if (token !== runToken) return;
+                        failed.push(entry.title);
+                    }
+                }
+                if (token !== runToken) return;
+                finishPlaylistBatch({
+                    kindLabel: audioRequested ? 'audio files' : 'files',
+                    total,
+                    saved,
+                    companions,
+                    lyricsSaved,
+                    lyricsMissing,
+                    lyricsProblems,
+                    subtitlesSaved,
+                    subtitlesMissing,
+                    subtitlesFailed,
+                    failed,
+                });
+            } catch (error) {
+                if (token !== runToken) return;
+                finishError(
+                    error && error.message
+                        ? error.message
+                        : 'The playlist download could not start.'
+                );
+            } finally {
+                if (batchToken === runToken) {
+                    batchRunning = false;
+                    batchToken = null;
+                }
+            }
+        }
+
+        if (playlistPicker) {
+            const entryChecks = Array.from(document.querySelectorAll('.playlist-entry-check'));
+            entryChecks.forEach((box) => {
+                box.addEventListener('change', () => {
+                    if (box.checked) setPlaylistError('');
+                    syncPlaylistSelection();
+                });
+            });
+            if (playlistSelectAll) {
+                playlistSelectAll.addEventListener('change', () => {
+                    entryChecks.forEach((box) => {
+                        box.checked = playlistSelectAll.checked;
+                    });
+                    if (playlistSelectAll.checked) setPlaylistError('');
+                    syncPlaylistSelection();
+                });
+            }
+            syncPlaylistSelection();
         }
 
         document.querySelectorAll('.download-trigger').forEach((button) => {

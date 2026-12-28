@@ -16,19 +16,22 @@ data class SessionCookie(
 /**
  * Keeps captured cookies inside the app's private storage.
  *
- * Instagram and Facebook serve many Reels/Videos only to a logged-in session,
- * so yt-dlp is handed the browser cookie jar the desktop app accepts. The two
- * platforms are kept in separate jars: signing in to Instagram no longer
- * touches the Facebook session, either one can be cleared on its own, and a
- * request only receives the jar for its own site. A legacy `cookies.txt` from
- * an older install is split into the platform jars the first time it is read.
+ * Instagram, Facebook and YouTube serve many Reels/Videos only to a logged-in
+ * session, so yt-dlp is handed the browser cookie jar the desktop app accepts.
+ * The platforms are kept in separate jars: signing in to Instagram no longer
+ * touches the Facebook or YouTube session, any of them can be cleared on its
+ * own, and a request only receives the jar for its own site. A legacy
+ * `cookies.txt` from an older install is split into the platform jars the
+ * first time it is read.
  */
 object CookieStore {
 
     const val PLATFORM_INSTAGRAM = "instagram"
     const val PLATFORM_FACEBOOK = "facebook"
+    const val PLATFORM_YOUTUBE = "youtube"
 
-    internal val PLATFORMS = listOf(PLATFORM_INSTAGRAM, PLATFORM_FACEBOOK)
+    internal val PLATFORMS =
+        listOf(PLATFORM_INSTAGRAM, PLATFORM_FACEBOOK, PLATFORM_YOUTUBE)
 
     private const val MASTER_FILE = "cookies.txt"
     private const val HEADER = "# Netscape HTTP Cookie File"
@@ -56,9 +59,9 @@ object CookieStore {
     /**
      * Path handed to yt-dlp for [url].
      *
-     * A link to one of the two sites gets that site's jar, so a Facebook
-     * session is never sent to Instagram. Anything else (YouTube, direct
-     * links) uses the mixed jar, which keeps imported YouTube cookies working.
+     * A link to one of the three sites gets that site's jar, so a Facebook
+     * session is never sent to Instagram. Anything else (direct links) uses
+     * the mixed jar, which keeps an imported cookies.txt working.
      */
     fun pathFor(context: Context, url: String?): String? {
         migrateLegacy(context)
@@ -106,7 +109,13 @@ object CookieStore {
         return buildList {
             for (platform in PLATFORMS) {
                 val count = readCookies(file(context, platform)).size
-                if (count > 0) add("${platform.replaceFirstChar { it.uppercase() }} $count")
+                if (count > 0) {
+                    val label = when (platform) {
+                        PLATFORM_YOUTUBE -> "YouTube"
+                        else -> platform.replaceFirstChar { it.uppercase() }
+                    }
+                    add("$label $count")
+                }
             }
             val other = readCookies(file(context)).size
             if (other > 0) add("Other $other")
@@ -229,6 +238,8 @@ object CookieStore {
             host.isBlank() -> ""
             host.endsWith("instagram.com") -> ".instagram.com"
             host.endsWith("facebook.com") || host == "fb.watch" -> ".facebook.com"
+            host.endsWith("youtube.com") || host == "youtu.be" -> ".youtube.com"
+            host.endsWith("google.com") -> ".google.com"
             else -> ".$host"
         }
     }
@@ -237,8 +248,9 @@ object CookieStore {
 /**
  * The site a cookie domain belongs to, or `null` for a mixed jar entry.
  *
- * Only Instagram and Facebook get a dedicated jar because they are the two
- * sites whose private media needs a login.
+ * Instagram, Facebook and YouTube get dedicated jars because their private
+ * media needs a login. Google account cookies captured during the YouTube
+ * sign-in also belong to the YouTube jar.
  */
 internal fun cookiePlatformForDomain(raw: String): String? {
     val host = raw.trim()
@@ -251,6 +263,10 @@ internal fun cookiePlatformForDomain(raw: String): String? {
         host == "facebook.com" || host.endsWith(".facebook.com") ||
             host == "fb.watch" || host.endsWith(".fb.watch") ->
             CookieStore.PLATFORM_FACEBOOK
+        host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtu.be" || host.endsWith(".youtu.be") ||
+            host == "google.com" || host.endsWith(".google.com") ->
+            CookieStore.PLATFORM_YOUTUBE
         else -> null
     }
 }

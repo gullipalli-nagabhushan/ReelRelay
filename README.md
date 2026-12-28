@@ -46,16 +46,18 @@ user.
 
 | Capability | Details |
 | --- | --- |
-| Multi-platform | YouTube (videos, Shorts, Music, community posts), Instagram (reels, video posts, photo posts, carousels, IGTV), Facebook (videos, reels, watch) |
+| Multi-platform | YouTube (videos, Shorts, Music, community posts, playlists), Instagram (reels, video posts, photo posts, carousels, IGTV), Facebook (videos, reels, watch) |
+| Playlists | YouTube playlists (including `watch?v=…&list=…`) list every entry with a picker, sample the first entries for the heights they really offer, and download the ticked entries one at a time with one video quality or audio profile. The web page mirrors the Android app, selecting all entries by default |
+| Get lyrics | Tick **Get lyrics** on an audio row and ReelRelay verifies lyrics exist before any audio is fetched; a missing song rejects the download with a plain message instead of saving audio without its `.lrc`. Works for single videos and per entry in a playlist |
 | Up to 8K | Every real stream the source exposes, bounded by `MAX_VIDEO_HEIGHT` (4320p by default) |
 | Photo posts | Instagram and YouTube post photos and carousel entries download individually at their original resolution |
 | Video codecs | H.264, H.265, AV1 and VP9; MP4/WebM containers; HDR and high-frame-rate detection |
 | Audio formats | Original stream, MP3 320/192, FLAC, M4A (AAC 256), WAV |
 | Metadata | Title, artist, album, composer, genre, year and track, editable before download |
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
-| Lyrics | Description block or title/artist/duration-matched LRCLIB, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and savable as a `.lrc` sidecar beside audio downloads. A saved `.lrc` spells non-Latin lyrics phonetically in English letters without translating them, and the Android save reports a plain result for no lyrics, a missing or rejected key, a busy service or an offline connection |
+| Lyrics | Description block, title/artist/duration-matched LRCLIB or the video's own YouTube captions, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and saved as a `.lrc` sidecar beside audio downloads via **Get lyrics**. Non-Latin lyrics are transliterated phonetically into English letters by the public Aksharamukha web API (never translated, no Groq key needed); embedded tags keep the original script |
 | Subtitles | Manual and auto-generated YouTube captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads. No AI is used, and the video tab says when no subtitles exist |
-| Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone |
+| Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone. Romanization never uses Groq |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
 | Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and a user-chosen save folder (MediaStore by default) |
 | Android status dock | An always-visible bottom panel shows download progress and a short, fixed guidance line that follows the current state; a finished save pops in a green check with a subtle haptic. No network or AI call is involved |
@@ -66,7 +68,7 @@ user.
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
 | One-click start | Windows launcher and desktop-shortcut creator with automatic dependency setup; closing its console stops the server |
-| Offline tests | 298 tests with synthetic yt-dlp payloads and a fake HTTP origin |
+| Offline tests | 344 tests with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
 
@@ -144,8 +146,9 @@ flowchart LR
 | `core/config.py` | Environment configuration, ffmpeg discovery, cookie-file validation |
 | `core/ytdlp.py` | URL validation, extraction, metadata normalization, format catalogs, friendly errors |
 | `core/download.py` | `DownloadPlan`, `build_plan()`, `prepare_stream()`, tagging rules |
-| `core/lyrics.py` | Description and LRCLIB lookup, plain and synchronized LRC results |
-| `core/ai_lyrics.py` | Optional Groq transcription, description interpretation and tag suggestions |
+| `core/playlist.py` | Playlist URL detection, listing, sample probing and picker builders |
+| `core/lyrics.py` | Description, LRCLIB and caption lookup, plain and synchronized LRC results |
+| `core/ai_lyrics.py` | Optional Groq transcription, description interpretation, tag suggestions and Aksharamukha transliteration |
 | `core/streaming.py` | `RelayStream` (range resume) and `FFmpegStream` (pipe) |
 | `core/accelerator.py` | Parallel-range localhost proxy for high-resolution muxing |
 | `core/progress.py` | Thread-safe, bounded progress registry |
@@ -178,14 +181,15 @@ flowchart LR
 ├── main.py                     # FastAPI application and routes
 ├── core/
 │   ├── accelerator.py          # Parallel-range download proxy
-│   ├── ai_lyrics.py            # Optional Groq transcription and tag suggestions
+│   ├── ai_lyrics.py            # Optional Groq transcription, tags and transliteration
 │   ├── config.py               # Environment + binary discovery
 │   ├── cover.py                # Thumbnail → JPEG
 │   ├── download.py             # Plan building and execution
 │   ├── examples.py             # Curated landing-page videos
 │   ├── id3.py                  # ID3v2.3 writer
 │   ├── imagesize.py            # Dependency-free image header reader
-│   ├── lyrics.py               # Description and LRCLIB lookups
+│   ├── lyrics.py               # Description, LRCLIB and caption lookups
+│   ├── playlist.py             # Playlist listing, sampling and picker rules
 │   ├── progress.py             # In-memory progress registry
 │   ├── streaming.py            # Relay and ffmpeg pipelines
 │   ├── subtitles.py            # Caption selection and SRT/VTT conversion
@@ -302,6 +306,9 @@ are optional; `python-dotenv` loads `.env` automatically at startup.
 | `INFO_CACHE_SIZE` | `64` | Maximum cached videos. |
 | `REELRELAY_LYRICS_LOOKUP` | `true` | Look up plain lyrics on LRCLIB when the description has none. |
 | `REELRELAY_LYRICS_SYNCED` | `true` | Prefer timed LRC text in lyrics fields when the source provides timings. |
+| `AKSHARAMUKHA_API_URL` | `https://www.aksharamukha.com/api/public` | Public Aksharamukha endpoint used to transliterate non-Latin lyrics into English letters. No key is needed. |
+| `AKSHARAMUKHA_TARGET` | `RomanColloquial` | Aksharamukha target script; the colloquial Roman scheme produces plain ASCII. |
+| `AKSHARAMUKHA_TIMEOUT` | `45` | Seconds per transliteration request (10-120). |
 | `GROQ_API_KEY` | — | Enables the opt-in AI lyrics and tag checkboxes. Server-side only. |
 | `REELRELAY_AI_LYRICS` | `true` | Master switch for the AI options; they also need a Groq key and ffmpeg. |
 | `GROQ_WHISPER_MODEL` | `whisper-large-v3` | Groq speech-to-text model used for AI lyrics. |
@@ -321,7 +328,7 @@ are optional; `python-dotenv` loads `.env` automatically at startup.
 
 Most public media needs no cookies. `YTDLP_COOKIES_FILE` exists only for media
 that requires **your own** account: age-restricted videos, private posts, or
-Instagram/Facebook content behind a sign-in wall.
+YouTube, Instagram or Facebook content behind a sign-in wall.
 
 ```ini
 YTDLP_COOKIES_FILE=C:\Users\you\Downloads\cookies.txt
@@ -346,13 +353,18 @@ because the app is expected to run on loopback.
 | `GET` | `/preview/stream?url=…` | Small inline-playable rendition for the `<video>` player. |
 | `GET` | `/api/info?url=…` | JSON metadata and all video, audio and image options. |
 | `GET` | `/api/prepare` | Validate a download choice; returns a plan, token and URL. |
-| `GET` | `/api/lyrics?url=…&ai=1` | Resolve lyrics once (description, then Groq, then Whisper/free fallback) and cache the result. |
-| `GET` | `/api/lrc?url=…` | Download the resolved lyrics as a `.lrc` attachment. |
+| `GET` | `/api/lyrics?url=…&ai=1` | Resolve lyrics once (description, then LRCLIB/captions, with opt-in Groq/Whisper fallback) and cache the result. |
+| `GET` | `/api/lrc?url=…` | Download the resolved lyrics as a `.lrc` attachment, transliterated to English letters when non-Latin. |
 | `GET` | `/api/subtitles?url=…&lang=en&format=srt` | Download one caption track as a `.srt` or `.vtt` attachment. |
 | `GET` | `/api/tags?url=…` | Suggest missing tags from facts stated in the description. |
 | `GET` | `/api/progress/{token}` | Snapshot for one download. |
 | `GET` | `/download` | Stream the selected media. |
 | `GET` | `/health` | Status, versions, ffmpeg and cookie state. |
+
+Single-video routes (`/preview/stream`, `/api/info`, `/api/prepare`,
+`/api/lyrics`, `/api/tags`, `/api/lrc`, `/api/subtitles`, `/download`) reject
+playlist URLs with HTTP 400 so a playlist is never mistaken for one video.
+`POST /preview` with a playlist URL renders the playlist picker instead.
 
 ### Inspect a link
 
@@ -413,7 +425,11 @@ Example response:
 | `cover_shape` | `auto` \| `landscape` \| `portrait` \| `square` | How embedded artwork or a downloaded image is cropped. Default `auto` follows the source aspect ratio for covers and keeps photos untouched; landscape is 16:9, portrait is 9:16 and square is 1:1. |
 | `ai_lyrics` | `true` \| `false` | Read the description first, then transcribe with Groq when it has no lyrics; the result is cached. |
 | `ai_tags` | `true` \| `false` | Fill song title, album, composer, artists, publisher, copyright, year and genre from the description with AI. |
-| `lyrics_sidecar` | `true` \| `false` | Also save the resolved lyrics as a `.lrc` file next to an audio download (including WAV or original audio). |
+| `lyrics_sidecar` | `true` \| `false` | Also save the resolved lyrics as a `.lrc` file next to an audio download (including WAV or original audio). An audio request is rejected with HTTP 422 when no lyrics exist, so tick this only after **Get lyrics** verified them. |
+| `format_selector` | yt-dlp selector | Playlist rule: video stream selector applied per entry (for example `bv*[height<=720]+ba/b[height<=720]/b`). |
+| `merge_to` | `mp4` \| `webm` \| `mkv` \| `m4v` | Playlist rule: video container for `format_selector`. |
+| `extract_audio_format` | `mp3` \| `m4a` \| `flac` \| `wav` | Playlist rule: audio conversion applied per entry. |
+| `extract_audio_bitrate` | `192` \| `256` \| `320` | Playlist rule: bitrate for lossy `extract_audio_format`. |
 | `subtitle` | `srt` \| `vtt` | Save one caption track as a separate subtitle file next to a video download. |
 | `subtitle_lang` | caption code | Language for `subtitle`; defaults to English when present, otherwise the first track. |
 | `filename` | text | Override the suggested filename. The plan's real extension is kept. |
@@ -500,43 +516,56 @@ comment and a `ReelRelay` encoder signature. MP3 uses ID3v2.3 (`TIT2`, `TPE1`,
 `ilst` atoms (`©lyr`, `cprt`, `covr`, `trkn`, `disk`), and WAV keeps the basic
 RIFF INFO fields it supports.
 
-Lyrics are embedded in MP3, FLAC and M4A from two sources, in this order:
+Lyrics are embedded in MP3, FLAC and M4A from three sources, in this order:
 
 1. A clear `Lyrics:` block (or a block that starts with `[Verse]` / `[Chorus]`)
    in the video description is used first. Parsing stops at credits, links and
    promo lines.
 2. If the description has none and the link looks like music, ReelRelay asks
-   [LRCLIB](https://lrclib.net) for plain lyrics and only accepts a record whose
-   title, artist and duration match. Only artist/title/album/duration are sent;
-   no account or API key is needed. Disable it with
+   [LRCLIB](https://lrclib.net) for plain lyrics using smart tag queries built
+   from the title, description and resolved artist/composer/album metadata, and
+   only accepts a record whose title, artist and duration match. Only metadata
+   is sent; no account or API key is needed. Disable free lookup with
    `REELRELAY_LYRICS_LOOKUP=false`.
+3. When free lookup finds nothing and the original source exposes captions,
+   ReelRelay reads the video's own YouTube caption/subtitle track and uses it
+   as the lyrics source. Captions are fetched with the page's headers, so
+   login-gated tracks work.
 
 WAV has no lyrics field and keeps only its basic RIFF INFO tags. Lyrics keep
 their line breaks and are bounded to 15,000 characters; other tag values are
 trimmed to 240. The "Original stream" audio option stays byte-for-byte untouched
 and gets no tags.
 
-Tick **Save lyrics as .lrc** on the **Audio** tab to write a second file beside
-the audio (for example `Artist - Title.lrc`). It uses timed LRC lines when the
-source supplies them and plain lyrics otherwise. The sidecar works even when tag
-embedding is off and for WAV or original-audio downloads, where lyrics cannot
-be stored inside the file. On the **Video** tab, choose a caption language and
-**SRT** or **VTT** and the preview confirms the exact subtitle filename before
-the media starts. Caption URLs are fetched with the page's headers, so
-login-gated tracks work, and WebVTT/JSON3 sources are converted to SubRip when
-needed. Nothing is burned into the video and no extra server-side copy is kept.
-The two options stay separate: audio requests never fetch subtitles and video
-requests never fetch lyrics.
+Tick **Get lyrics** on the **Audio** tab to write a second file beside the
+audio (for example `Artist - Title.lrc`). It uses timed LRC lines when the
+source supplies them and plain lyrics otherwise. **Get lyrics** is a
+verification step, not a best-effort afterthought: the web page preflights
+`/api/lyrics` before `/api/prepare`, and `/api/prepare` rejects an audio request
+carrying `lyrics_sidecar` when no lyrics were found, so audio is never saved
+without the requested `.lrc`. If the song has no lyrics, untick **Get lyrics**
+to download the audio alone. On a playlist, every selected audio entry is
+checked before the batch starts. The sidecar works even when tag embedding is
+off and for WAV or original-audio downloads, where lyrics cannot be stored
+inside the file, and its automatic save starts in the same click gesture as the
+audio. On the **Video** tab, choose a caption language and **SRT** or **VTT**
+and the preview confirms the exact subtitle filename before the media starts.
+Caption URLs are fetched with the page's headers, so login-gated tracks work,
+and WebVTT/JSON3 sources are converted to SubRip when needed. Nothing is burned
+into the video and no extra server-side copy is kept. The two options stay
+separate: audio requests never fetch subtitle sidecars and video requests never
+fetch lyrics.
 
 The preview page runs the same lookup before a download starts. Each audio card
-shows **Synced lyrics**, **Lyrics** or **No lyrics** when a block or LRCLIB match
-is available, next to **Cover art** / **No cover**. Clicking a download opens a
-confirmation panel with the filename, quality, size and the lyrics or
-subtitle/caption status; nothing is streamed until **Confirm download** is
-pressed. Video links list manual subtitles and auto-generated captions, and the
-extras card discloses when a matching companion file will follow the main
-download. If the browser blocks an automatic companion save, the completion
-panel keeps **Save .lrc** and **Save subtitle** buttons available.
+shows **Synced lyrics**, **Lyrics** or **No lyrics** when a description block,
+LRCLIB match or caption track is available, next to **Cover art** / **No
+cover**. Clicking a download opens a confirmation panel with the filename,
+quality, size and the lyrics or subtitle/caption status; nothing is streamed
+until **Confirm download** is pressed. Video links list manual subtitles and
+auto-generated captions, and the extras card discloses when a matching companion
+file will follow the main download. If the browser blocks an automatic
+companion save, the completion panel keeps **Save .lrc** and **Save subtitle**
+buttons available.
 
 The **Audio** tab also has a **Cover shape** control. **Auto** follows the
 source aspect ratio (wide artwork stays landscape, tall artwork stays portrait,
@@ -559,9 +588,11 @@ selected format can never change underneath the name.
 
 ### Optional AI lyrics and tags
 
-The audio tab has two opt-in checkboxes. Nothing is sent to Groq unless one is
-ticked or you explicitly save lyrics as a `.lrc` file, and the API key never
-reaches the browser.
+The audio tab has opt-in AI checkboxes and the **Get lyrics** sidecar option.
+Nothing is sent to Groq unless an AI option is ticked, and the API key never
+reaches the browser. Transliteration of non-Latin lyrics does not use Groq and
+needs no key; it calls the public Aksharamukha web API only when a `.lrc` is
+requested.
 
 - **AI lyrics** checks the description first. The deterministic parser, then
   Groq `openai/gpt-oss-20b`, return the song's own lyrics before any free
@@ -576,21 +607,26 @@ reaches the browser.
   is ignored, and the text model is told never to translate.
   The mono sample is written to the OS temp directory and deleted in a `finally`
   block as soon as the request finishes.
-- **Save Lyrics** uses the same description-first lookup, then asks Whisper for
-  timings even when the description already supplied the words. The published
-  description lines are kept and placed on Whisper's timeline, so a poor
-  transcript cannot replace the real lyrics. If transcription fails, the
-  untimed description text is still saved.
-- **Phonetic `.lrc`** is part of the explicit save-lyrics option. When the
-  resolved lyrics use a non-Latin script, ReelRelay asks Groq to spell each line
-  with English letters exactly as it sounds. This is transliteration, not
-  translation: the language and meaning stay the same, English and other
-  Latin-script words are untouched, and timings are preserved. If Groq is
-  unavailable, the original script is kept. The sidecar is sent as a download
-  named with `.lrc`, so browsers save it as `.lrc` rather than `.lrc.txt`. The
-  Android app follows the same rule for a saved `.lrc`, using the Groq key
-  stored in Settings only when that explicit save is requested; embedded tags
-  keep the original script on both platforms.
+- **Get lyrics** uses the same description-first, LRCLIB and captions lookup,
+  then asks Whisper for timings when AI lyrics are enabled and the description
+  already supplied the words. The published description lines are kept and
+  placed on Whisper's timeline, so a poor transcript cannot replace the real
+  lyrics. If transcription fails, the untimed description text is still saved.
+- **Phonetic `.lrc`** is part of the explicit **Get lyrics** option on both web
+  and Android. When the resolved lyrics use a non-Latin script (Telugu, Tamil,
+  Devanagari and other Indic scripts), ReelRelay transliterates them with the
+  [Aksharamukha](https://www.aksharamukha.com/) public web API (target
+  `RomanColloquial`) so each line is spelled with plain English letters exactly
+  as it sounds. This is transliteration, never translation: the language and
+  meaning stay the same, English and other Latin-script words are untouched,
+  timings and punctuation are preserved, and every line is checked so a
+  translated, partial or script-retaining answer is repaired or rejected as a
+  whole instead of saving mixed output. If Aksharamukha is unavailable, the
+  original script is kept rather than losing text. The sidecar is sent as a
+  download named with `.lrc`, so browsers save it as `.lrc` rather than
+  `.lrc.txt`; Android saves it beside the audio. Embedded tags keep the
+  original script on both platforms, and no Groq key is required for the
+  transliteration.
 - **Fill Tags** reads only the description. It applies the song's
   own title (never the video title), album/movie, composer, artists, publisher,
   copyright, year and genre, but only when the value is explicitly present
@@ -601,8 +637,9 @@ reaches the browser.
 The result is cached in memory for the server session, including "no lyrics",
 so reopening the confirmation dialog or clicking Download does not call Groq
 again. Audio longer than `GROQ_MAX_AUDIO_SECONDS` (10 minutes) and video
-downloads never use AI. If ffmpeg or `GROQ_API_KEY` is missing, the checkboxes
-stay disabled and the audio download still works normally.
+downloads never use AI. If ffmpeg or `GROQ_API_KEY` is missing, the AI
+checkboxes stay disabled and the audio download still works normally; **Get
+lyrics** and its Aksharamukha transliteration continue to work without a key.
 
 ```ini
 GROQ_API_KEY=gsk_your_key_here
@@ -672,40 +709,49 @@ extraction, merging and audio conversion all run on the phone.
   page itself, so photo posts and carousels appear in the **Images** tab at the
   original upload size, while a post with an attached video is downloaded with
   the normal video and audio options.
-- Instagram and Facebook frequently require a logged-in session for private
-  Reels, carousels and Videos. Sign in on the **Settings** screen and the app
-  captures the resulting cookies from an in-app WebView, keeping them in
-  private storage for both extraction and download. Instagram and Facebook have
-  separate jars, so signing in to one never disturbs the other, and each gets
-  its own **Sign out** action while a saved session turns its login button into
-  **Refresh**. Failures caused by login requirements, rate limits or region locks are
-  explained in plain language instead of a raw yt-dlp traceback.
+- Instagram, Facebook and YouTube frequently require a logged-in session for
+  private posts, Reels, carousels, Videos, age-restricted or members-only
+  content. Sign in on the **Settings** screen and the app captures the resulting
+  cookies from an in-app WebView, keeping them in private storage for both
+  extraction and download. Instagram, Facebook and YouTube each have a separate
+  jar, so signing in to one never disturbs the others, and each gets its own
+  **Sign out** action while a saved session turns its login button into
+  **Refresh**. A user-exported `cookies.txt` import works too. Failures caused by
+  login requirements, rate limits or region locks are explained in plain
+  language instead of a raw yt-dlp traceback.
 - A **Settings** screen mirrors the desktop environment as dropdowns: maximum
   video height, parallel downloads on/off, connections per file and the adaptive
   segment bounds. The optional Groq API key is encrypted with the Android
   Keystore and never leaves the phone.
 - Paste a YouTube playlist link (including `watch?v=…&list=…`) to queue it. The
-  first few entries are probed to offer the heights the playlist really has,
-  then one video quality or audio profile is applied to every entry. Files
-  download one at a time — extraction, muxing and audio conversion never run
-  concurrently — and a failing entry is skipped and reported while the rest
-  continue. The first 100 videos of a playlist are queued. Each queued entry
-  has a checkbox and a **Select all** switch, so a quality row downloads only
-  the ticked videos; Settings can tick the whole list by default. When **Save
-  lyrics** is on for an audio playlist, each entry gets its own `.lrc` lookup
-  rather than the playlist title's.
-- The extras card follows the selected tab: **Save lyrics** appears under
+  first three entries are probed to offer the heights the playlist really has
+  (falling back to the standard 4K/1440p/1080p/720p/480p/360p heights), then one
+  video quality or audio profile is applied to every entry. Files download one
+  at a time — extraction, muxing and audio conversion never run concurrently —
+  and a failing entry is skipped and reported while the rest continue. The web
+  playlist picker mirrors this flow, including selection, quality rules,
+  per-entry naming, sequential progress, companion files and the final summary.
+  The first 100 videos of a playlist are queued. Each queued entry has a
+  checkbox and a **Select all** switch, so a quality row downloads only the
+  ticked videos; Settings can tick the whole list by default. When **Get
+  lyrics** is on for an audio playlist, every selected entry is checked for its
+  own `.lrc` before the batch starts; a missing song rejects the playlist with a
+  plain message so audio is never saved without the requested lyrics.
+- The extras card follows the selected tab: **Get lyrics** appears under
   **Audio** and creates a `.lrc`, while **Save subtitles** appears under
   **Video** and offers the available manual and auto-generated languages plus an
   **SRT**/**VTT** switch. Subtitles always come from YouTube's own caption list;
   Groq is never used for them, and the card says plainly when a video has no
   subtitles. Sidecars are published to `Downloads/ReelRelay` beside
   the saved media, use the same base name, and honour the filename typed in the
-  download dialog. Lyrics are resolved once and used for both the embedded tags
-  and the `.lrc` file. Caption tracks are fetched with the page's headers and
-  converted from WebVTT/JSON3 when SubRip is selected. Nothing is burned into
-  the video, and the Groq key is used on the phone only for an explicit lyrics
-  save (phonetic text and Whisper timings) or AI tag fill.
+  download dialog. Lyrics are resolved once from the description, LRCLIB or the
+  video's own captions and used for both the embedded tags and the `.lrc` file.
+  Non-Latin lyrics in the `.lrc` are transliterated into plain English letters
+  with the public Aksharamukha web API (never translated, never Groq); embedded
+  tags keep the original script. Caption tracks are fetched with the page's
+  headers and converted from WebVTT/JSON3 when SubRip is selected. Nothing is
+  burned into the video, and the Groq key is used on the phone only for opt-in
+  AI lyrics/Whisper timings or AI tag fill.
 - Audio profiles are tagged like the desktop app: title, channel as
   artist/album artist and the source page as comment. MP3, M4A and FLAC also get
   the video thumbnail as embedded cover art (WAV keeps the tags but has no cover
@@ -786,9 +832,11 @@ The tests are completely offline:
 - a fake HTTP origin for relay and range-resume tests;
 - monkeypatched ffmpeg availability, so no local binary is required.
 
-Coverage areas include URL validation and platform detection, metadata
-derivation, format discovery, progressive-only media, download planning, tag
-handling, the ID3 writer, progress snapshots, and `RelayStream` resume logic.
+Coverage areas include URL validation and platform detection, playlist
+recognition, listing, picker rules and route guards, metadata derivation,
+format discovery, progressive-only media, download planning, tag handling, the
+ID3 writer, lyrics resolution and Aksharamukha transliteration (with the API
+mocked), progress snapshots, and `RelayStream` resume logic.
 
 CI runs the same suite on Ubuntu and Windows with Python 3.11 through 3.15,
 byte-compiles `main.py` and `core/`, and validates the PowerShell launchers on
@@ -871,6 +919,9 @@ python scripts\health_check.py
 - **Optional AI is opt-in.** Groq is contacted only when an AI checkbox is
   ticked. Audio or description text is sent to Groq for that request; the key
   is read from `.env`, used server-side only, and never returned to the browser.
+- **Transliteration is separate.** When non-Latin lyrics are saved as a `.lrc`,
+  only the lyric lines are sent to the public Aksharamukha web API for phonetic
+  transliteration; no Groq key or account is involved.
 - **Dependency updates.** Dependabot watches pip and GitHub Actions; yt-dlp
   should be updated regularly because platforms change often.
 

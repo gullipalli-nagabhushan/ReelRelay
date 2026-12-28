@@ -29,6 +29,9 @@ def ffmpeg_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     "url,platform",
     [
         ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube"),
+        ("https://www.youtube.com/playlist?list=PL123", "youtube"),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123", "youtube"),
+        ("https://www.facebook.com/watch/playlist/123", "facebook"),
         ("https://youtu.be/dQw4w9WgXcQ", "youtube"),
         ("https://www.instagram.com/reel/CxYz123/?igsh=abc", "instagram"),
         ("https://instagram.com/p/CxYz123/", "instagram"),
@@ -55,7 +58,6 @@ def test_detects_supported_platform(url: str, platform: str) -> None:
         "https://www.instagram.com/explore/",
         "https://www.facebook.com/",
         "https://www.facebook.com/someone/photos/123",
-        "https://www.youtube.com/playlist?list=PL123",
     ],
 )
 def test_rejects_unsupported_or_non_video_links(url: str) -> None:

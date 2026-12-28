@@ -128,6 +128,15 @@ GROQ_AUDIO_TIMEOUT = max(30, min(_env_int("GROQ_AUDIO_TIMEOUT", 240), 900))
 AI_LYRICS_CACHE_TTL = max(300, _env_int("AI_LYRICS_CACHE_TTL", 21600))
 AI_LYRICS_CACHE_SIZE = max(16, _env_int("AI_LYRICS_CACHE_SIZE", 256))
 
+# Phonetic transliteration uses Aksharamukha, not Groq. The public web API
+# works without an API key; the target script is its ASCII colloquial Roman
+# scheme so the result is written in English letters.
+AKSHARAMUKHA_API_URL = (
+    os.getenv("AKSHARAMUKHA_API_URL") or "https://www.aksharamukha.com/api/public"
+).strip()
+AKSHARAMUKHA_TARGET = os.getenv("AKSHARAMUKHA_TARGET") or "RomanColloquial"
+AKSHARAMUKHA_TIMEOUT = max(10, min(_env_int("AKSHARAMUKHA_TIMEOUT", 45), 120))
+
 # Fallback user agent, only used when a format does not expose its own headers.
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

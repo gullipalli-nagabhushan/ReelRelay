@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * In-app browser for Instagram/Facebook sign-in.
+ * In-app browser for Instagram, Facebook and YouTube sign-in.
  *
  * WebView cookies are captured after the user taps Save, converted to the
  * Netscape jar yt-dlp expects and stored in app-private storage. No password is
@@ -43,14 +43,19 @@ class LoginActivity : AppCompatActivity() {
         }
 
         platform = intent.getStringExtra(EXTRA_PLATFORM) ?: PLATFORM_INSTAGRAM
-        val instagram = platform != PLATFORM_FACEBOOK
         binding.loginTitle.setText(
-            if (instagram) R.string.login_title_instagram else R.string.login_title_facebook
+            when (platform) {
+                PLATFORM_FACEBOOK -> R.string.login_title_facebook
+                PLATFORM_YOUTUBE -> R.string.login_title_youtube
+                else -> R.string.login_title_instagram
+            }
         )
-        val start = if (instagram) {
-            "https://www.instagram.com/accounts/login/"
-        } else {
-            "https://www.facebook.com/login/"
+        val start = when (platform) {
+            PLATFORM_FACEBOOK -> "https://www.facebook.com/login/"
+            PLATFORM_YOUTUBE ->
+                "https://accounts.google.com/ServiceLogin?service=youtube" +
+                    "&continue=https%3A%2F%2Fwww.youtube.com%2F"
+            else -> "https://www.instagram.com/accounts/login/"
         }
 
         val cookies = CookieManager.getInstance()
@@ -126,16 +131,23 @@ class LoginActivity : AppCompatActivity() {
     }
 
     /** Domains that actually serve media for the chosen platform. */
-    private fun cookieUrls(): List<String> = if (platform == PLATFORM_FACEBOOK) {
-        listOf(
+    private fun cookieUrls(): List<String> = when (platform) {
+        PLATFORM_FACEBOOK -> listOf(
             "https://www.facebook.com/",
             "https://web.facebook.com/",
             "https://m.facebook.com/",
             "https://mbasic.facebook.com/",
             "https://fb.watch/",
         )
-    } else {
-        listOf(
+        PLATFORM_YOUTUBE -> listOf(
+            "https://www.youtube.com/",
+            "https://m.youtube.com/",
+            "https://music.youtube.com/",
+            "https://youtu.be/",
+            "https://accounts.google.com/",
+            "https://www.google.com/",
+        )
+        else -> listOf(
             "https://www.instagram.com/",
             "https://i.instagram.com/",
             "https://graph.instagram.com/",
@@ -166,5 +178,6 @@ class LoginActivity : AppCompatActivity() {
         const val EXTRA_PLATFORM = "platform"
         const val PLATFORM_INSTAGRAM = "instagram"
         const val PLATFORM_FACEBOOK = "facebook"
+        const val PLATFORM_YOUTUBE = "youtube"
     }
 }

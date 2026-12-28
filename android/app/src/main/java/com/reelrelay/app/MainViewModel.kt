@@ -54,6 +54,9 @@ data class MainUiState(
     val groqStatus: Lyrics.KeyStatus = Lyrics.KeyStatus.CHECKING,
 )
 
+/** Get lyrics was ticked but the audio has no usable lyrics to save. */
+private class LyricsUnavailableException(message: String) : Exception(message)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as ReelRelayApp
@@ -442,6 +445,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (missing: LyricsUnavailableException) {
+                _state.update {
+                    it.copy(
+                        downloading = false,
+                        indeterminate = false,
+                        progress = 0,
+                        status = "",
+                        error = missing.message,
+                        activeKey = null,
+                    )
+                }
             } catch (t: Throwable) {
                 // Cancel is reported by cancelDownload(); do not overwrite that
                 // message with a socket/ffmpeg error from the cancelled job.
@@ -697,6 +711,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val cookies = cookiesPath(url)
             val effectiveMeta = meta?.let { withAiTags(it) }
+            // "Get lyrics" proves lyrics exist before any audio is fetched, so
+            // a missing lyrics block rejects the download instead of silently
+            // producing an audio file without the requested `.lrc`.
+            var verifiedLyrics: Lyrics.Result? = null
+            if (extras.saveLyrics && effectiveMeta != null) {
+                _state.update { it.copy(status = "Checking lyrics…") }
+                val result = withContext(Dispatchers.IO) { resolveAudioLyrics(effectiveMeta) }
+                if (result == null || !result.available) {
+                    throw LyricsUnavailableException(LYRICS_UNAVAILABLE_MESSAGE)
+                }
+                verifiedLyrics = result
+            }
             // With AI tags on, the description's song name is authoritative;
             // fall back to the video title when the description did not state
             // one. A name typed in the dialog still wins.
@@ -716,6 +742,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     settings,
                     fileName,
                     extras,
+                    verifiedLyrics,
                 ) { progress, eta, line ->
                     // Segment workers report every few kilobytes; rendering a
                     // whole screen for each one is what made the UI stutter.
@@ -798,6 +825,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun playlistAudioMeta(
+        entry: PlaylistEntry,
+        listing: PlaylistListing,
+        coverShape: String,
+    ): AudioMeta = AudioMeta(
+        title = entry.title,
+        artist = listing.uploader,
+        uploader = listing.uploader,
+        sourceUrl = entry.url,
+        coverCandidates = entry.coverCandidates,
+        coverShape = coverShape,
+    )
+
     /**
      * Downloads each playlist entry in order with the same quality rule, so a
      * phone never runs several ffmpeg muxes at once. A failing entry is
@@ -815,6 +855,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val total = selectedEntries.size
         val customBase = fileName?.takeIf { it.isNotBlank() }?.let(::sanitizeFileName)
+        // Get lyrics verifies every selected audio entry before the batch
+        // starts, so a missing song never downloads audio without its `.lrc`.
+        val verifiedLyrics = HashMap<String, Lyrics.Result>()
+        if (extras.saveLyrics) {
+            for ((index, entry) in selectedEntries.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val position = index + 1
+                _state.update {
+                    it.copy(
+                        progress = ((index * 100) / total).coerceIn(0, 99),
+                        indeterminate = false,
+                        status = "Checking lyrics · Item $position of $total · ${entry.title}",
+                    )
+                }
+                val meta = playlistAudioMeta(entry, listing, _state.value.coverShape)
+                val result = withContext(Dispatchers.IO) { resolveAudioLyrics(meta) }
+                if (result == null || !result.available) {
+                    throw LyricsUnavailableException(
+                        "${entry.title}: no lyrics were found, so the playlist was not " +
+                            "downloaded. Untick Get lyrics to download it without .lrc files."
+                    )
+                }
+                verifiedLyrics[entry.url] = result
+            }
+        }
         var saved = 0
         var overall = 0
         var companions = 0
@@ -838,13 +903,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var lastPercent = -1
             var lastStatusAt = 0L
             try {
-                val meta = AudioMeta(
-                    title = entry.title,
-                    artist = listing.uploader,
-                    sourceUrl = entry.url,
-                    coverCandidates = entry.coverCandidates,
-                    coverShape = _state.value.coverShape,
-                )
+                val meta = playlistAudioMeta(entry, listing, _state.value.coverShape)
                 val entryName = customBase?.let { "$it ${index + 1}" }
                 val result = withContext(Dispatchers.IO) {
                     repository.download(
@@ -857,6 +916,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         settings,
                         entryName,
                         extras,
+                        verifiedLyrics[entry.url],
                     ) { p, _, _ ->
                         val percent = p.coerceIn(0f, 100f).toInt()
                         val now = System.currentTimeMillis()

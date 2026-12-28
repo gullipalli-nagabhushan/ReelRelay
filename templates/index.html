@@ -22,7 +22,7 @@
     <div class="search-card">
         <form method="post" action="/preview" id="urlForm" novalidate>
             <label for="media_url" class="form-label search-label">
-                <i class="bi bi-link-45deg"></i> Paste a video link
+                <i class="bi bi-link-45deg"></i> Paste a video, Short, Reel or playlist link
             </label>
             <div class="search-row">
                 <div class="search-input-wrap">
@@ -35,7 +35,7 @@
                         inputmode="url"
                         autocomplete="off"
                         spellcheck="false"
-                        placeholder="https://youtube.com/watch?v=… or instagram.com/reel/…"
+                        placeholder="Video, Short, Reel or playlist link"
                         aria-describedby="urlHelp"
                         required>
                     <button type="button" class="btn paste-btn" id="pasteBtn" title="Paste from clipboard" aria-label="Paste from clipboard">
@@ -49,7 +49,8 @@
             </div>
             <div class="search-feedback" id="urlFeedback" role="status"></div>
             <p class="search-help" id="urlHelp">
-                YouTube videos, Shorts &amp; Music · Instagram reels &amp; posts · Facebook videos.
+                Video, Short, Reel or playlist link — YouTube, Instagram and Facebook. Playlists open a
+                picker so every selected video downloads one by one.
             </p>
         </form>
     </div>
@@ -386,7 +387,7 @@
             if (feedback) {
                 feedback.textContent = ok
                     ? info.message
-                    : 'Paste a YouTube video or post, Instagram reel or post, or Facebook video link.';
+                    : 'Paste a video, Short, Reel or playlist link.';
                 feedback.className = 'search-feedback ' + (ok ? 'text-success' : 'text-warning');
             }
             if (!ok && showError) input.focus();

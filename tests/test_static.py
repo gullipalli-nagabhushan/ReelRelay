@@ -73,3 +73,31 @@ def test_missing_asset_falls_back_to_the_app_version(monkeypatch) -> None:
     monkeypatch.setattr(main, "BASE_DIR", main.BASE_DIR / "does-not-exist")
 
     assert main.static_url("/js/gone.js").endswith(f"?v={config.APP_VERSION}")
+
+
+def test_home_hint_mentions_playlists(client: TestClient) -> None:
+    body = client.get("/").text
+
+    assert "Video, Short, Reel or playlist link" in body
+
+
+def test_main_js_exports_playlist_detection() -> None:
+    source = (main.BASE_DIR / "static" / "js" / "main.js").read_text(encoding="utf-8")
+
+    assert "function isPlaylistUrl" in source
+    assert "isPlaylistUrl," in source
+    assert "rawQueryHasList" in source
+    assert "if (isPlaylistUrl(value)) return 'playlist';" in source
+
+
+def test_preview_script_contains_playlist_batch_rules() -> None:
+    template = (main.BASE_DIR / "templates" / "preview.html").read_text(encoding="utf-8")
+
+    for marker in (
+        "verifyPlaylistLyrics",
+        "playlistEntryParams",
+        "playlistOutcomeSummary",
+        "Saving ${position}/${total}",
+        "Select at least one video in the playlist first.",
+    ):
+        assert marker in template

@@ -269,6 +269,7 @@ internal fun buildPlaylistChoices(sample: MediaSummary?, maxHeight: Int = 4320):
             label = "Original audio · best",
             detail = "No re-encoding · audio only",
             formatSelector = "ba/b",
+            kind = "audio",
         )
     }
     for (profile in PLAYLIST_AUDIO_PROFILES) {
@@ -278,6 +279,7 @@ internal fun buildPlaylistChoices(sample: MediaSummary?, maxHeight: Int = 4320):
             formatSelector = "ba/b",
             extractAudioFormat = profile.ext,
             extractAudioBitrate = profile.bitrate,
+            kind = "audio",
         )
     }
 

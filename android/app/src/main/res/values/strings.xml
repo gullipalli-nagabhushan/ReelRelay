@@ -23,7 +23,7 @@
     <string name="audio_empty">No audio stream was found for this link.</string>
     <string name="images_empty">No images were found for this link.</string>
     <string name="extras_title">Companion files</string>
-    <string name="lyrics_toggle">Save lyrics</string>
+    <string name="lyrics_toggle">Get lyrics</string>
     <string name="ai_tags_toggle">Fill Tags</string>
     <string name="subtitles_toggle">Save subtitles</string>
     <string name="subtitles_not_found">No subtitles found for this video.</string>
@@ -108,14 +108,17 @@
     <string name="settings_session_sign_out">Sign out</string>
     <string name="settings_platform_instagram">Instagram</string>
     <string name="settings_platform_facebook">Facebook</string>
+    <string name="settings_platform_youtube">YouTube</string>
     <string name="settings_login">Log in</string>
     <string name="settings_login_refresh">Refresh</string>
     <string name="settings_signed_out_instagram">Instagram signed out.</string>
     <string name="settings_signed_out_facebook">Facebook signed out.</string>
+    <string name="settings_signed_out_youtube">YouTube signed out.</string>
     <string name="settings_done">Done</string>
     <string name="settings_saved">Settings saved.</string>
     <string name="login_title_instagram">Instagram</string>
     <string name="login_title_facebook">Facebook</string>
+    <string name="login_title_youtube">YouTube</string>
     <string name="login_help">Sign in, then save. Cookies stay on this device.</string>
     <string name="login_save">Save login</string>
     <string name="login_saved">Login saved.</string>

@@ -261,18 +261,24 @@ def test_non_latin_lyrics_are_romanized_for_a_sidecar(
         ),
         language="ta",
     )
-    prompts: list[list[dict[str, str]]] = []
+    calls: list[tuple[str, str]] = []
+    mapping = {
+        "காதல் என்பது ஒரு பூ": "kaadhal enbadhu oru poo",
+        "அது வாடினாலும் மணம் வீசும்": "athu vaadinaalum manam veesum",
+    }
 
-    def chat(messages: list[dict[str, str]], **_: object) -> str:
-        prompts.append(messages)
-        return (
-            '{"lines": ["kaadhal enbadhu oru poo", '
-            '"athu vaadinaalum manam veesum"], '
-            '"synced": ["kaadhal enbadhu oru poo", '
-            '"athu vaadinaalum manam veesum"]}'
-        )
+    def aksharamukha(source: str, text: str) -> str:
+        calls.append((source, text))
+        return "\n".join(mapping[line] for line in text.split("\n"))
 
-    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+    monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
+    monkeypatch.setattr(
+        ai_lyrics,
+        "_chat",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Groq must not be called for transliteration")
+        ),
+    )
 
     romanized = ai_lyrics.romanize(result)
 
@@ -286,15 +292,12 @@ def test_non_latin_lyrics_are_romanized_for_a_sidecar(
     # The words are read, not translated, and the shared cache keeps the
     # original script so an embedded copy is unaffected.
     assert result.plain == original
-    # The timed lines were built from the same text, so one romanization call
-    # serves both the plain and synced copies.
-    assert len(prompts) == 1
-    system = prompts[0][0]["content"]
-    assert "transliteration, not translation" in system
-    assert "exactly as they sound" in system
+    # The timed lines were built from the same text, so one transliteration
+    # call serves both the plain and synced copies.
+    assert calls == [("Tamil", original)]
 
 
-def test_latin_lyrics_are_never_sent_to_groq(
+def test_latin_lyrics_are_never_sent_to_aksharamukha(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = lyrics.Result(
@@ -303,9 +306,9 @@ def test_latin_lyrics_are_never_sent_to_groq(
     )
 
     def fail(*args, **kwargs):
-        raise AssertionError("Latin-script lyrics must not be romanized")
+        raise AssertionError("Latin-script lyrics must not be transliterated")
 
-    monkeypatch.setattr(ai_lyrics, "_chat", fail)
+    monkeypatch.setattr(ai_lyrics, "_transliterate_lines", fail)
 
     assert ai_lyrics.romanize(result) is result
 
@@ -319,12 +322,35 @@ def test_failed_romanization_keeps_the_original_script(
         synced="[00:01.00]காதல் என்பது ஒரு பூ",
     )
 
-    def fail(messages, **_):
-        raise ai_lyrics.GroqError("Groq is busy.")
-
-    monkeypatch.setattr(ai_lyrics, "_chat", fail)
+    monkeypatch.setattr(ai_lyrics, "_aksharamukha", lambda source, text: None)
 
     assert ai_lyrics.romanize(result) is result
+
+
+def test_romanization_works_without_a_groq_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "GROQ_API_KEY", "")
+    monkeypatch.setattr(config, "AI_LYRICS_ENABLED", False)
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்",
+    )
+    mapping = {
+        "காதல் என்பது ஒரு பூ": "kaadhal enbadhu oru poo",
+        "அது வாடினாலும் மணம் வீசும்": "athu vaadinaalum manam veesum",
+    }
+    monkeypatch.setattr(
+        ai_lyrics,
+        "_aksharamukha",
+        lambda source, text: "\n".join(mapping[line] for line in text.split("\n")),
+    )
+
+    romanized = ai_lyrics.romanize(result)
+
+    assert romanized.plain == (
+        "kaadhal enbadhu oru poo\nathu vaadinaalum manam veesum"
+    )
 
 
 def test_romanization_rejects_a_mismatched_line_count(
@@ -336,8 +362,8 @@ def test_romanization_rejects_a_mismatched_line_count(
     )
     monkeypatch.setattr(
         ai_lyrics,
-        "_chat",
-        lambda messages, **_: '{"lines": ["kaadhal enbadhu oru poo"]}',
+        "_aksharamukha",
+        lambda source, text: "kaadhal enbadhu oru poo",
     )
 
     assert ai_lyrics.romanize(result) is result
@@ -363,8 +389,8 @@ def test_romanization_rejects_an_english_translation(
     ]
     monkeypatch.setattr(
         ai_lyrics,
-        "_chat",
-        lambda messages, **_: json.dumps({"lines": translation}),
+        "_aksharamukha",
+        lambda source, text: "\n".join(translation),
     )
 
     assert ai_lyrics.romanize(result) is result
@@ -381,8 +407,8 @@ def test_romanization_rejects_a_lone_translated_word(
     )
     monkeypatch.setattr(
         ai_lyrics,
-        "_chat",
-        lambda messages, **_: json.dumps({"lines": ["my book", "your book"]}),
+        "_aksharamukha",
+        lambda source, text: "my book\nyour book",
     )
 
     assert ai_lyrics.romanize(result) is result
@@ -397,14 +423,12 @@ def test_long_lyrics_are_romanized_in_batches(
     )
     calls: list[int] = []
 
-    def chat(messages: list[dict[str, str]], **_: object) -> str:
-        request = json.loads(messages[-1]["content"].split("\n", 1)[-1])
-        lines = request["lines"]
+    def aksharamukha(source: str, text: str) -> str:
+        lines = text.split("\n")
         calls.append(len(lines))
-        answer = [f"kaadhal vari {index}" for index in range(1, len(lines) + 1)]
-        return json.dumps({"lines": answer})
+        return "\n".join(f"kaadhal vari {index}" for index in range(1, len(lines) + 1))
 
-    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+    monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
 
     romanized = ai_lyrics.romanize(result)
 
@@ -422,21 +446,14 @@ def test_bad_synced_romanization_falls_back_to_untimed_phonetics(
     )
     calls = {"count": 0}
 
-    def chat(messages: list[dict[str, str]], **_: object) -> str:
+    def aksharamukha(source: str, text: str) -> str:
         calls["count"] += 1
         if calls["count"] == 1:
-            return json.dumps(
-                {
-                    "lines": [
-                        "kaadhal enbadhu oru poo",
-                        "athu vaadinaalum manam veesum",
-                    ]
-                }
-            )
-        # The timed block is a different text; make the model translate it.
-        return json.dumps({"lines": ["The first line", "And the second line"]})
+            return "kaadhal enbadhu oru poo\nathu vaadinaalum manam veesum"
+        # The timed block is a different text; make the service translate it.
+        return "The first line\nAnd the second line"
 
-    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+    monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
 
     romanized = ai_lyrics.romanize(result)
 
@@ -446,7 +463,7 @@ def test_bad_synced_romanization_falls_back_to_untimed_phonetics(
     assert romanized.synced == ""
 
 
-def test_blank_lines_are_not_sent_to_groq(
+def test_blank_lines_are_not_sent_to_aksharamukha(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = lyrics.Result(
@@ -460,22 +477,18 @@ def test_blank_lines_are_not_sent_to_groq(
         ),
     )
     seen: list[list[str]] = []
-    options: list[dict[str, object]] = []
+    mapping = {
+        "காதல் என்பது ஒரு பூ": "kaadhal enbadhu oru poo",
+        "அது வாடினாலும் மணம் வீசும்": "athu vaadinaalum manam veesum",
+        "உன் நினைவுகள் என் உயிரில்": "un ninaivugal en uyiril",
+    }
 
-    def chat(
-        messages: list[dict[str, str]], **kwargs: object
-    ) -> str:
-        options.append(kwargs)
-        request = json.loads(messages[-1]["content"].split("\n", 1)[-1])
-        seen.append(request["lines"])
-        answer = [
-            "kaadhal enbadhu oru poo",
-            "athu vaadinaalum manam veesum",
-            "un ninaivugal en uyiril",
-        ]
-        return json.dumps({"lines": answer})
+    def aksharamukha(source: str, text: str) -> str:
+        lines = text.split("\n")
+        seen.append(lines)
+        return "\n".join(mapping[line] for line in lines)
 
-    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+    monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
 
     romanized = ai_lyrics.romanize(result)
 
@@ -486,7 +499,6 @@ def test_blank_lines_are_not_sent_to_groq(
             "உன் நினைவுகள் என் உயிரில்",
         ]
     ]
-    assert options == [{"reasoning_effort": "low"}]
     assert romanized.plain.splitlines() == [
         "kaadhal enbadhu oru poo",
         "",
@@ -494,6 +506,16 @@ def test_blank_lines_are_not_sent_to_groq(
         "",
         "un ninaivugal en uyiril",
     ]
+
+
+def test_script_detection_maps_indic_languages() -> None:
+    assert ai_lyrics._dominant_script_source("పుస్తకం") == "Telugu"
+    assert ai_lyrics._dominant_script_source("காதல்") == "Tamil"
+    assert ai_lyrics._dominant_script_source("हिंदी") == "Devanagari"
+    assert ai_lyrics._dominant_script_source("മലയാളം") == "Malayalam"
+    assert ai_lyrics._dominant_script_source("ಕನ್ನಡ") == "Kannada"
+    assert ai_lyrics._dominant_script_source("বাংলা") == "Bengali"
+    assert ai_lyrics._dominant_script_source("Latin text only") is None
 
 
 def test_synchronize_borrows_whisper_timings_for_the_same_lines(

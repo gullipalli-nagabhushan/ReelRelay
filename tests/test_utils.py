@@ -43,7 +43,6 @@ def test_accepts_youtube_urls(url: str) -> None:
         "   ",
         "not a url",
         "https://example.com/watch?v=dQw4w9WgXcQ",
-        "https://www.youtube.com/playlist?list=PL123",
         "https://www.youtube.com/watch?v=too-short",
         "https://youtu.be/",
         "ftp://youtube.com/watch?v=dQw4w9WgXcQ",
@@ -54,6 +53,18 @@ def test_accepts_youtube_urls(url: str) -> None:
 def test_rejects_non_video_urls(url: str) -> None:
     assert is_valid_url(url) is False
     assert extract_video_id(url) is None
+
+
+def test_playlist_urls_are_valid_without_a_single_video_id() -> None:
+    for url in (
+        "https://www.youtube.com/playlist?list=PL123",
+        "https://www.facebook.com/watch/playlist/123",
+    ):
+        assert is_valid_url(url) is True
+        assert extract_video_id(url) is None
+    # A watch link carrying a list parameter is still recognised as a playlist
+    # by the app, while its v parameter remains the single-video id.
+    assert is_valid_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123") is True
 
 
 def test_human_size() -> None:

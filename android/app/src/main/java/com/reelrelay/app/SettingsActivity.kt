@@ -299,6 +299,9 @@ class SettingsActivity : AppCompatActivity() {
         binding.loginFacebook.setOnClickListener {
             startLogin(LoginActivity.PLATFORM_FACEBOOK)
         }
+        binding.loginYoutube.setOnClickListener {
+            startLogin(LoginActivity.PLATFORM_YOUTUBE)
+        }
         binding.clearInstagram.setOnClickListener {
             CookieStore.clear(this, CookieStore.PLATFORM_INSTAGRAM)
             refreshCookies()
@@ -308,6 +311,11 @@ class SettingsActivity : AppCompatActivity() {
             CookieStore.clear(this, CookieStore.PLATFORM_FACEBOOK)
             refreshCookies()
             toast(getString(R.string.settings_signed_out_facebook))
+        }
+        binding.clearYoutube.setOnClickListener {
+            CookieStore.clear(this, CookieStore.PLATFORM_YOUTUBE)
+            refreshCookies()
+            toast(getString(R.string.settings_signed_out_youtube))
         }
     }
 
@@ -321,6 +329,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun refreshCookies() {
         val instagram = CookieStore.hasPlatform(this, CookieStore.PLATFORM_INSTAGRAM)
         val facebook = CookieStore.hasPlatform(this, CookieStore.PLATFORM_FACEBOOK)
+        val youtube = CookieStore.hasPlatform(this, CookieStore.PLATFORM_YOUTUBE)
         // Each platform keeps its own jar. A saved session switches that
         // button to "Refresh" and reveals a sign-out action for that site only.
         binding.loginInstagram.text = getString(
@@ -329,10 +338,15 @@ class SettingsActivity : AppCompatActivity() {
         binding.loginFacebook.text = getString(
             if (facebook) R.string.settings_login_refresh else R.string.settings_login
         )
+        binding.loginYoutube.text = getString(
+            if (youtube) R.string.settings_login_refresh else R.string.settings_login
+        )
         binding.clearInstagram.isVisible = instagram
         binding.clearFacebook.isVisible = facebook
+        binding.clearYoutube.isVisible = youtube
         showSessionStatus(binding.instagramStatus, instagram)
         showSessionStatus(binding.facebookStatus, facebook)
+        showSessionStatus(binding.youtubeStatus, youtube)
     }
 
     private fun showSessionStatus(view: TextView, signedIn: Boolean) {

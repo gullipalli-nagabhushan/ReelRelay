@@ -3613,6 +3613,127 @@ a:hover {
     max-width: 34ch;
 }
 
+/* Playlist picker: tick the videos, then choose one quality rule. */
+
+.playlist-picker {
+    margin: 0 0 1.25rem;
+    padding: 1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+
+.playlist-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+}
+
+.playlist-head h3 {
+    margin: 0.2rem 0 0.35rem;
+    font-size: 1.05rem;
+}
+
+.playlist-summary {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.82rem;
+}
+
+.playlist-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    max-height: 340px;
+    overflow-y: auto;
+    padding-right: 0.25rem;
+}
+
+.playlist-entry {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.55rem 0.7rem;
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.playlist-entry:hover {
+    border-color: var(--border-strong);
+}
+
+.playlist-entry input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.playlist-entry .switch-ui {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.playlist-entry input:checked + .switch-ui {
+    background: var(--accent, #ff3b5c);
+    border-color: var(--accent, #ff3b5c);
+}
+
+.playlist-entry input:checked + .switch-ui::after {
+    content: "";
+    width: 9px;
+    height: 5px;
+    border-left: 2px solid #fff;
+    border-bottom: 2px solid #fff;
+    transform: rotate(-45deg) translateY(-1px);
+}
+
+.playlist-entry-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.playlist-entry-title {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.playlist-entry-duration {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--muted);
+}
+
+.playlist-error {
+    margin: 0.65rem 0 0;
+    color: var(--rose, #ff3b5c);
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.playlist-audio-rules {
+    display: grid;
+    gap: 0.75rem;
+}
+
 @media (max-width: 720px) {
     .player-card {
         padding: 1.1rem;

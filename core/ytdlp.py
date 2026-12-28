@@ -21,6 +21,7 @@ import httpx
 import yt_dlp
 
 from . import ai_lyrics, config, cover, imagesize, lyrics
+from .playlist import PlaylistListing, is_playlist_url, parse_playlist
 from .utils import clean_text, compact_number, human_duration, human_size
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,7 @@ class Source:
     url: str
     video_id: str | None = None
     post_id: str | None = None
+    playlist: bool = False
 
     @property
     def label(self) -> str:
@@ -226,6 +228,15 @@ def detect_platform(raw_url: str | None) -> str | None:
     host = (parsed.hostname or "").lower()
     path = (parsed.path or "/").lower()
 
+    if is_playlist_url(raw):
+        if host in _YOUTUBE_HOSTS:
+            return "youtube"
+        if host in _INSTAGRAM_HOSTS:
+            return "instagram"
+        if host in _FACEBOOK_HOSTS:
+            return "facebook"
+        return None
+
     if host in _YOUTUBE_HOSTS and (extract_video_id(raw) or extract_post_id(raw)):
         return "youtube"
 
@@ -268,6 +279,19 @@ def resolve_source(raw_url: str | None) -> Source:
             "That link is not supported. Paste a YouTube, Instagram or Facebook video or photo-post link."
         )
 
+    parsed = _parse(raw_url)
+    assert parsed is not None
+    url = _share_url(parsed)
+    if is_playlist_url(raw_url):
+        # A playlist link (including watch?v=…&list=…) queues the whole list,
+        # matching yt-dlp's default and the Android app.
+        return Source(
+            platform=platform,
+            key=f"{platform}:playlist:{url}",
+            url=url,
+            playlist=True,
+        )
+
     if platform == "youtube":
         video_id = extract_video_id(raw_url)
         if video_id:
@@ -294,9 +318,6 @@ def resolve_source(raw_url: str | None) -> Source:
             "That YouTube link is not a video or community post. Paste a watch, Shorts, live or /post/ link."
         )
 
-    parsed = _parse(raw_url)
-    assert parsed is not None
-    url = _share_url(parsed)
     return Source(platform=platform, key=f"{platform}:{url}", url=url)
 
 
@@ -810,6 +831,52 @@ def get_info(raw_url: str, *, use_cache: bool = True) -> dict[str, Any]:
     if use_cache:
         _info_cache.put(source.key, info)
     return info
+
+
+def _playlist_ydl_options() -> dict[str, Any]:
+    """yt-dlp options equivalent to ``--flat-playlist --dump-json``."""
+    options = _ydl_options()
+    # A watch?v=…&list=… link is intentionally treated as the full playlist.
+    options["noplaylist"] = False
+    options["extract_flat"] = True
+    options["ignoreerrors"] = True
+    return options
+
+
+def list_playlist(raw_url: str, *, limit: int = 100) -> PlaylistListing | None:
+    """List a playlist's entries without resolving every video's formats.
+
+    The flat extraction output is fed through :func:`parse_playlist`, the same
+    parser the Android app uses on ``--flat-playlist --dump-json`` output.
+    """
+    source = resolve_source(raw_url)
+    if not source.playlist:
+        return None
+
+    try:
+        with yt_dlp.YoutubeDL(_playlist_ydl_options()) as ydl:
+            info = ydl.extract_info(source.url, download=False)
+    except ExtractionError:
+        raise
+    except yt_dlp.utils.DownloadError as exc:
+        logger.warning("yt-dlp playlist listing failed for %s: %s", source.url, exc)
+        raise ExtractionError(_friendly_error(str(exc), source.platform)) from exc
+    except Exception as exc:  # noqa: BLE001 - surface a readable message
+        logger.exception("Unexpected playlist listing failure for %s", source.url)
+        raise ExtractionError(
+            f"Could not reach {source.label}. Please try again."
+        ) from exc
+
+    if not info:
+        return None
+    if isinstance(info, str):
+        payload = info
+    else:
+        try:
+            payload = json.dumps(info, default=str)
+        except (TypeError, ValueError):
+            payload = json.dumps(info, default=str)
+    return parse_playlist(payload, source.url, limit=limit)
 
 
 # --------------------------------------------------------------------------- #
@@ -2032,6 +2099,7 @@ def build_view(info: dict[str, Any]) -> dict[str, Any]:
             "image_options": public_images,
             "image_count": len(public_images),
             "has_images": bool(public_images),
+            "cover_candidates": cover.cover_candidates(info),
             "max_height": max_height,
             "max_quality": max_quality,
             "has_4k": _label_height(max_height) >= 2160,

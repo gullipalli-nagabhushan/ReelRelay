@@ -47,6 +47,28 @@
         }
     }
 
+    function rawQueryHasList(raw) {
+        const query = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1).split('#')[0] : '';
+        return query.split('&').some((pair) => {
+            if (!pair) return false;
+            const index = pair.indexOf('=');
+            if (index === -1) return false;
+            const key = pair.slice(0, index);
+            const value = pair.slice(index + 1);
+            return key.toLowerCase() === 'list' && value.trim() !== '';
+        });
+    }
+
+    function isPlaylistUrl(value) {
+        const raw = String(value || '').trim();
+        if (!/^https?:\/\//i.test(raw)) return false;
+        const parsed = parseUrl(raw);
+        if (!parsed) return false;
+        if (!/^https?:$/.test(parsed.protocol)) return false;
+        if (parsed.pathname.toLowerCase().includes('/playlist')) return true;
+        return rawQueryHasList(raw);
+    }
+
     function isYouTubeUrl(value) {
         const raw = String(value || '').trim();
         if (!raw) return false;
@@ -56,6 +78,7 @@
         if (!parsed) return false;
         if (!/^https?:$/.test(parsed.protocol)) return false;
         if (!YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase())) return false;
+        if (isPlaylistUrl(raw)) return true;
 
         if (parsed.hostname.toLowerCase().endsWith('youtu.be')) {
             return /^[A-Za-z0-9_-]{11}$/.test(parsed.pathname.split('/').filter(Boolean)[0] || '');
@@ -106,6 +129,13 @@
         if (isYouTubeUrl(value)) return 'youtube';
         if (isInstagramUrl(value)) return 'instagram';
         if (isFacebookUrl(value)) return 'facebook';
+        if (isPlaylistUrl(value)) {
+            const parsed = parseUrl(value);
+            const host = parsed ? parsed.hostname.toLowerCase() : '';
+            if (YOUTUBE_HOSTS.has(host)) return 'youtube';
+            if (INSTAGRAM_HOSTS.has(host)) return 'instagram';
+            if (FACEBOOK_HOSTS.has(host)) return 'facebook';
+        }
         return null;
     }
 
@@ -128,6 +158,8 @@
 
         const parsed = parseUrl(value);
         const path = parsed ? parsed.pathname.toLowerCase() : '';
+
+        if (isPlaylistUrl(value)) return 'playlist';
 
         if (platform === 'youtube') {
             if (path.startsWith('/shorts/')) return 'short';
@@ -256,6 +288,7 @@
 
     window.ReelRelay = {
         isSupportedUrl,
+        isPlaylistUrl,
         detectPlatform,
         detectMediaType,
         describeUrl,

@@ -2,6 +2,7 @@ package com.reelrelay.app
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -21,13 +22,16 @@ import java.util.concurrent.TimeUnit
  * Only explicit, factual sources are used: a conservative "Lyrics" block in the
  * description, then LRCLIB matched by title, artist and duration. Nothing is
  * invented, and the lookup only runs when the user asks to save or embed
- * lyrics. A saved `.lrc` may also be romanized phonetically with the Groq key
- * stored in Settings; the words are never translated.
+ * lyrics. A saved `.lrc` may also be transliterated phonetically through the
+ * public Aksharamukha web API (never Groq); the words are never translated.
  */
 object Lyrics {
 
     private const val MAX_LYRICS = 15_000
     private const val SEARCH_URL = "https://lrclib.net/api/search"
+    private const val AKSHARAMUKHA_URL = "https://www.aksharamukha.com/api/public"
+    private const val AKSHARAMUKHA_TARGET = "RomanColloquial"
+    private const val ROMANIZE_CHUNK = 40
     private const val GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
     private const val GROQ_AUDIO_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
     private const val GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -38,25 +42,6 @@ object Lyrics {
     // answer is written. A generous budget plus small batches keeps every
     // line in the response.
     private const val GROQ_MAX_COMPLETION_TOKENS = 8192
-    private const val GROQ_MAX_LINES_PER_REQUEST = 40
-    private const val ROMANIZE_SYSTEM =
-        "You convert song lyrics into Latin letters (the English alphabet) " +
-            "exactly as they sound when sung. This is transliteration, not " +
-            "translation: every word keeps its original language and meaning, " +
-            "only its spelling changes. Never replace a word with its English " +
-            "meaning, never explain, and never add, drop or reorder words. " +
-            "Word-by-word examples: Tamil \"காதல்\" becomes \"kaadhal\" (never " +
-            "\"love\"); Malayalam \"പുസ്തകം\" becomes \"pusthakam\" (never " +
-            "\"book\"); Telugu \"పుస్తకం\" becomes \"pusthakam\" (never " +
-            "\"book\"); Hindi \"दिल\" becomes \"dil\" (never \"heart\"); Tamil " +
-            "\"காதல் என்பது ஒரு பூ\" becomes \"kaadhal enbadhu oru poo\", never " +
-            "\"love is a flower\". If a word has an obvious English meaning, " +
-            "still write how it sounds, not the meaning. Keep English or " +
-            "already Latin-script words unchanged, and keep [unclear] markers. " +
-            "Return one JSON object with a \"lines\" array that has exactly one " +
-            "string for every input line, in the same order. Keep blank lines " +
-            "blank. Never merge or split lines. If a word cannot be romanized, " +
-            "keep it as written."
     private val ENGLISH_STOPWORDS = setOf(
         "the", "a", "an", "and", "or", "but", "is", "are", "was", "were",
         "be", "been", "being", "to", "of", "in", "on", "at", "for", "with",
@@ -83,7 +68,7 @@ object Lyrics {
     )
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-    enum class Source { DESCRIPTION, LRCLIB, NONE, ERROR }
+    enum class Source { DESCRIPTION, LRCLIB, CAPTIONS, NONE, ERROR }
 
     /**
      * Outcome of the lightweight key check. The UI only shows green for
@@ -199,15 +184,73 @@ object Lyrics {
     private val LRC_PREFIX = Regex(
         "^((?:\\[\\d{1,3}:\\d{2}(?:[.,]\\d{1,3})?])+)(.*)$"
     )
+    private val LRC_META = Regex(
+        "^\\s*\\[(?:ar|ti|al|by|offset|re|ve|length|au):[^\\]]*]\\s*$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SRT_TIME = Regex(
+        "(\\d{1,2}):(\\d{2}):(\\d{2})[.,](\\d{1,3})" +
+            "\\s*-->\\s*(\\d{1,2}):(\\d{2}):(\\d{2})[.,](\\d{1,3})",
+    )
+    private val HTML_TAG = Regex("<[^>]*>")
+    private val NON_SPEECH = Regex(
+        "^\\s*[\\[\\(♪♫]?\\s*(?:music|applause|laughter|chuckle|cheering|singing|" +
+            "instrumental|inaudible|silence|sound effect|sfx|foreign|speaking)" +
+            "\\b.*?[\\]\\)♪♫]?\\s*$",
+        RegexOption.IGNORE_CASE,
+    )
     private val BRACKETS = Regex("[\\[(\\{][^)\\]}]*[)\\]}]")
     private val NOISE = Regex(
         "\\b(instrumental|karaoke|tribute|cover|remix|reprise|acoustic|live|" +
             "sped\\s+up|slowed|nightcore)\\b",
         RegexOption.IGNORE_CASE,
     )
+    private val TITLE_BRACKETS = Regex(
+        """[\(\[\{][^\)\]\}]{0,80}[\)\]\}]""",
+    )
+    private val TITLE_NOISE = Regex(
+        """official|lyrics?\b|\baudio\b|\bvideo\b|visuali[sz]er|\bm/v\b|\bmv\b|""" +
+            """remaster|\bhd\b|\bhq\b|\b4k\b|\b8k\b|explicit|clean|color.?coded|""" +
+            """behind the scenes|performance""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DESC_FIELD = Regex(
+        """^\s*(artist|artists|singer|singers|singer\(s\)|vocal|vocals|""" +
+            """composer|composers|music director|movie|film|album|song|song name|""" +
+            """song title|track name|track|title)\s*[:：\-–—]\s*(.+?)\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val UNKNOWN_ARTISTS = setOf("unknown artist", "unknown creator", "unknown", "na", "n/a")
+    private val UNKNOWN_TITLES = setOf("unknown title", "untitled", "unknown", "na", "n/a")
+    private val DESC_KEYS = mapOf(
+        "artist" to "artist",
+        "artists" to "artist",
+        "singer" to "artist",
+        "singers" to "artist",
+        "singer(s)" to "artist",
+        "vocal" to "artist",
+        "vocals" to "artist",
+        "composer" to "composer",
+        "composers" to "composer",
+        "music director" to "composer",
+        "movie" to "album",
+        "film" to "album",
+        "album" to "album",
+        "song" to "title",
+        "song name" to "title",
+        "song title" to "title",
+        "track name" to "title",
+        "track" to "title",
+        "title" to "title",
+    )
 
     /**
      * Resolve lyrics for one track. Call from a background dispatcher only.
+     *
+     * Order: an explicit lyrics block in the description, then LRCLIB searched
+     * with metadata gathered from the tags, title, uploader and description,
+     * then the video's own captions (manual tracks over automatic ones, never
+     * an English translation of a non-Latin song).
      */
     fun resolve(
         title: String,
@@ -215,17 +258,351 @@ object Lyrics {
         album: String,
         duration: Int,
         description: String,
+        captions: List<MediaCaption> = emptyList(),
+        httpHeaders: Map<String, String> = emptyMap(),
+        uploader: String = artist,
+        composer: String = "",
+        tags: Map<String, String> = emptyMap(),
     ): Result {
         val fromDescription = fromDescription(description)
         if (fromDescription.isNotBlank()) {
             return Result(Source.DESCRIPTION, fromDescription)
         }
-        if (artist.isBlank() || title.isBlank()) return Result(Source.NONE)
-        return try {
-            fromLrclib(artist, title, album, duration) ?: Result(Source.NONE)
-        } catch (_: Throwable) {
-            Result(Source.ERROR)
+
+        val effectiveTags = LinkedHashMap<String, String>()
+        for ((key, value) in tags) {
+            if (value.isNotBlank()) effectiveTags[key] = value.trim()
         }
+        if (artist.isNotBlank() && effectiveTags["artist"].isNullOrBlank()) {
+            effectiveTags["artist"] = artist.trim()
+        }
+        if (album.isNotBlank() && effectiveTags["album"].isNullOrBlank()) {
+            effectiveTags["album"] = album.trim()
+        }
+        if (composer.isNotBlank() && effectiveTags["composer"].isNullOrBlank()) {
+            effectiveTags["composer"] = composer.trim()
+        }
+
+        val candidates = metadataCandidates(
+            title = title,
+            uploader = uploader,
+            tags = effectiveTags,
+            description = description,
+            metadata = effectiveTags,
+        )
+        var lrclibFailed = false
+        if (candidates.isNotEmpty()) {
+            val primary = candidates.first()
+            val alternatives = candidates.drop(1)
+            try {
+                val result = fromLrclibResult(
+                    primary.first,
+                    primary.second,
+                    primary.third,
+                    duration,
+                    alternatives,
+                )
+                if (result != null && result.available) return result
+            } catch (_: Throwable) {
+                lrclibFailed = true
+            }
+        }
+
+        val captionResult = fromCaptions(captions, title, description, httpHeaders)
+        if (captionResult != null && captionResult.available) return captionResult
+
+        if (lrclibFailed) return Result(Source.ERROR)
+        return Result(Source.NONE)
+    }
+
+    /** Use the video's own caption track as lyrics when one is usable. */
+    internal fun fromCaptions(
+        captions: List<MediaCaption>,
+        title: String,
+        description: String,
+        httpHeaders: Map<String, String> = emptyMap(),
+    ): Result? {
+        if (captions.isEmpty()) return null
+        val hint = scriptRatio("$title $description".take(4000)) >= 0.2
+        val ordered = if (hint) {
+            captions.sortedWith(
+                compareBy({ it.automatic }, { it.code == "en" })
+            )
+        } else {
+            captions
+        }
+        for (caption in ordered.take(8)) {
+            if (hint && caption.code == "en") continue
+            val srt = runCatching {
+                SubtitleFetch.fetch(caption, httpHeaders, "srt")
+            }.getOrNull().orEmpty()
+            if (srt.isBlank()) continue
+            val (plain, synced) = lyricsFromSrt(srt)
+            if (plain.length < 20) continue
+            if (hint && scriptRatio(plain) < 0.2) continue
+            return Result(
+                source = Source.CAPTIONS,
+                plain = plain,
+                synced = if (hasTimestamps(synced)) synced else "",
+            )
+        }
+        return null
+    }
+
+    private data class CaptionCue(val start: Double, val body: String)
+
+    private fun lyricsFromSrt(srt: String): Pair<String, String> {
+        val plainLines = ArrayList<String>()
+        val syncedLines = ArrayList<String>()
+        val seen = HashSet<Pair<Int, String>>()
+        for (cue in cuesFromSrt(srt)) {
+            for (part in cue.body.replace("\n", " ").split("  ")) {
+                val text = part.trim()
+                if (text.isEmpty()) continue
+                val key = Math.round(cue.start * 2.0).toInt() to text
+                if (!seen.add(key)) continue
+                plainLines += text
+                syncedLines += lrcStamp(cue.start) + text
+            }
+        }
+        return cleanLyrics(plainLines.joinToString("\n")) to syncedLines.joinToString("\n")
+    }
+
+    private fun cuesFromSrt(srt: String): List<CaptionCue> {
+        val cues = ArrayList<CaptionCue>()
+        var previous = ""
+        val blocks = srt.replace("\r\n", "\n").split(Regex("\\r?\\n\\s*\\r?\\n"))
+        for (block in blocks) {
+            val lines = block.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isEmpty()) continue
+            var timingIndex = -1
+            var timing: MatchResult? = null
+            for ((index, line) in lines.withIndex()) {
+                val found = SRT_TIME.find(line)
+                if (found != null) {
+                    timing = found
+                    timingIndex = index
+                    break
+                }
+            }
+            val match = timing ?: continue
+            val bodyParts = ArrayList<String>()
+            for (line in lines.drop(timingIndex + 1)) {
+                var cleaned = HTML_TAG.replace(htmlUnescape(line), "").trim()
+                cleaned = cleaned.trimStart('>').trim()
+                if (cleaned.isEmpty()) continue
+                if (NON_SPEECH.matches(cleaned)) continue
+                bodyParts += cleaned
+            }
+            if (bodyParts.isEmpty()) continue
+            val body = bodyParts.joinToString(" ")
+            if (body == previous) continue
+            previous = body
+            val start = srtSeconds(
+                match.groupValues[1],
+                match.groupValues[2],
+                match.groupValues[3],
+                match.groupValues[4],
+            )
+            cues += CaptionCue(start, body)
+        }
+        return cues
+    }
+
+    private fun srtSeconds(hours: String, minutes: String, seconds: String, millis: String): Double {
+        val ms = millis.padEnd(3, '0').take(3).toIntOrNull() ?: 0
+        return (hours.toIntOrNull() ?: 0) * 3600.0 +
+            (minutes.toIntOrNull() ?: 0) * 60.0 +
+            (seconds.toIntOrNull() ?: 0) +
+            ms / 1000.0
+    }
+
+    private fun lrcStamp(seconds: Double): String {
+        val centiseconds = Math.round(seconds.coerceAtLeast(0.0) * 100.0).toInt()
+        val minutes = centiseconds / 6000
+        val rest = centiseconds % 6000
+        return String.format(Locale.ROOT, "[%02d:%05.2f]", minutes, rest / 100.0)
+    }
+
+    private fun hasTimestamps(text: String): Boolean =
+        text.lineSequence().any { LRC_STAMP.containsMatchIn(it) }
+
+    private fun htmlUnescape(value: String): String = value
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+
+    /** Facts a description states explicitly, before any lyrics block. */
+    internal fun descriptionMetadata(description: String): Map<String, String> {
+        if (description.isBlank()) return emptyMap()
+        val values = LinkedHashMap<String, String>()
+        for (line in description.take(6000).replace("\r\n", "\n").replace("\r", "\n").split("\n")) {
+            val stripped = line.trim()
+            if (heading(stripped) || SECTION.matches(stripped)) {
+                if (values.isNotEmpty()) break
+                continue
+            }
+            val match = DESC_FIELD.matchEntire(stripped) ?: continue
+            val target = DESC_KEYS[match.groupValues[1].lowercase(Locale.ROOT)] ?: continue
+            val value = match.groupValues[2].trim(' ', '.', ',', '-', '–', '—', '|')
+            if (value.isEmpty() || value.length > 120 || value.contains("http", ignoreCase = true)) {
+                continue
+            }
+            val lowered = value.lowercase(Locale.ROOT)
+            if (listOf("subscribe", "follow us", "download", "lyrics by", "©", "℗").any {
+                    lowered.contains(it)
+                }
+            ) {
+                continue
+            }
+            values.putIfAbsent(target, value)
+        }
+        return values
+    }
+
+    private fun joinMeta(value: String?, limit: Int = 160): String =
+        value.orEmpty().trim().take(limit)
+
+    private fun validArtist(value: String): Boolean {
+        val text = value.trim()
+        return text.isNotBlank() && text.lowercase(Locale.ROOT) !in UNKNOWN_ARTISTS
+    }
+
+    private fun validTitle(value: String): Boolean {
+        val text = value.trim()
+        return text.isNotBlank() && text.lowercase(Locale.ROOT) !in UNKNOWN_TITLES
+    }
+
+    private fun stripTitleNoise(title: String): String {
+        var previous: String? = null
+        var current = title
+        while (previous != current) {
+            previous = current
+            current = TITLE_BRACKETS.replace(current) { match ->
+                if (TITLE_NOISE.containsMatchIn(match.groupValues[1])) "" else match.value
+            }
+        }
+        current = current.replace(Regex("""\s{2,}"""), " ")
+        current = current.replace(Regex("""\s*[-–—]\s*$"""), "")
+        return current.trim(' ', '.', '-', '–', '—')
+    }
+
+    /**
+     * Ordered (artist, title, album) guesses for an LRCLIB search, mirroring
+     * the web app: edited tags win, then title/uploader/description facts.
+     */
+    internal fun metadataCandidates(
+        title: String,
+        uploader: String,
+        tags: Map<String, String>,
+        description: String,
+        metadata: Map<String, String> = emptyMap(),
+    ): List<Triple<String, String, String>> {
+        val rawUploader = uploader.trim()
+        val topicChannel = rawUploader.lowercase(Locale.ROOT).endsWith("- topic")
+        val cleanedUploader = if (topicChannel) {
+            rawUploader.dropLast("- topic".length).trim()
+        } else {
+            rawUploader
+        }
+
+        val rawArtist = joinMeta(
+            metadata["artist"] ?: metadata["artists"] ?: metadata["creator"],
+        )
+        val rawTitle = joinMeta(metadata["track"] ?: metadata["song_title"] ?: title, 240)
+        var cleanTitle = stripTitleNoise(rawTitle).ifBlank { rawTitle }
+        var guessedArtist = ""
+        if (cleanTitle.isNotBlank() && cleanTitle.contains(" - ") &&
+            (topicChannel || rawArtist.isBlank())
+        ) {
+            val parts = cleanTitle.split(" - ", limit = 2)
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                guessedArtist = parts[0].trim()
+                cleanTitle = parts[1].trim()
+            }
+        }
+        if (rawArtist.isNotBlank() &&
+            cleanTitle.lowercase(Locale.ROOT).startsWith(rawArtist.lowercase(Locale.ROOT) + " - ")
+        ) {
+            cleanTitle = cleanTitle.substring(rawArtist.length + 3).trim()
+        }
+
+        val infoArtist = rawArtist
+            .ifBlank { guessedArtist }
+            .ifBlank { if (topicChannel) cleanedUploader else "" }
+            .ifBlank { cleanedUploader }
+        val facts = descriptionMetadata(description)
+
+        val baseArtist = tags["artist"].orEmpty().ifBlank { infoArtist }
+            .ifBlank { facts["artist"].orEmpty() }
+            .trim()
+        val baseTitle = tags["title"].orEmpty().ifBlank { cleanTitle }.trim()
+        val baseAlbum = tags["album"].orEmpty()
+            .ifBlank { metadata["album"].orEmpty() }
+            .ifBlank { facts["album"].orEmpty() }
+            .trim()
+        val composer = tags["composer"].orEmpty()
+            .ifBlank { metadata["composer"].orEmpty() }
+            .ifBlank { facts["composer"].orEmpty() }
+            .trim()
+
+        val candidates = ArrayList<Triple<String, String, String>>()
+        val seen = HashSet<Triple<String, String, String>>()
+
+        fun add(artist: String, songTitle: String, album: String = "") {
+            val cleanArtist = artist.trim()
+            val cleanSong = songTitle.trim()
+            val cleanAlbum = album.trim()
+            if (!validArtist(cleanArtist) || !validTitle(cleanSong)) return
+            val key = Triple(
+                cleanArtist.lowercase(Locale.ROOT),
+                cleanSong.lowercase(Locale.ROOT),
+                cleanAlbum.lowercase(Locale.ROOT),
+            )
+            if (!seen.add(key)) return
+            candidates += Triple(cleanArtist, cleanSong, cleanAlbum)
+        }
+
+        add(baseArtist, baseTitle, baseAlbum)
+        add(baseArtist, baseTitle, "")
+        if (facts["artist"].orEmpty().isNotBlank() ||
+            facts["title"].orEmpty().isNotBlank() ||
+            facts["album"].orEmpty().isNotBlank()
+        ) {
+            add(
+                facts["artist"].orEmpty().ifBlank { baseArtist },
+                facts["title"].orEmpty().ifBlank { baseTitle },
+                facts["album"].orEmpty().ifBlank { baseAlbum },
+            )
+        }
+        if (facts["artist"].orEmpty().isNotBlank()) {
+            add(
+                facts["artist"].orEmpty(),
+                baseTitle,
+                facts["album"].orEmpty().ifBlank { baseAlbum },
+            )
+        }
+        if (facts["title"].orEmpty().isNotBlank()) {
+            add(
+                baseArtist,
+                facts["title"].orEmpty(),
+                facts["album"].orEmpty().ifBlank { baseAlbum },
+            )
+        }
+        if (facts["album"].orEmpty().isNotBlank()) {
+            add(baseArtist, baseTitle, facts["album"].orEmpty())
+        }
+        if (composer.isNotBlank() && !composer.equals(baseArtist, ignoreCase = true)) {
+            add(composer, baseTitle, baseAlbum)
+        }
+        val firstArtist = baseArtist.split(",")[0].trim()
+        if (firstArtist.isNotBlank() && !firstArtist.equals(baseArtist, ignoreCase = true)) {
+            add(firstArtist, baseTitle, baseAlbum)
+        }
+        return candidates
     }
 
     /** Conservative description parser: heading, language label or section marker. */
@@ -422,7 +799,7 @@ object Lyrics {
         .replace(Regex("[^\\p{L}\\p{N}']+"), " ")
         .trim()
 
-    // ---------------------------------------------------- Groq romanization --
+    // ----------------------------------------- Aksharamukha transliteration --
 
     /**
      * True when the text uses a non-Latin script that is worth romanizing.
@@ -454,17 +831,17 @@ object Lyrics {
     /**
      * Spell non-Latin lyrics with English letters exactly as they sound.
      *
-     * This is transliteration, not translation: words and their order stay the
-     * same, LRC timestamps stay in place, and Latin-script lines are untouched.
-     * A blank key, a failed request or an unexpected line count returns [text]
-     * unchanged, so a sidecar never loses lyrics.
+     * This uses Aksharamukha (RomanColloquial target), not Groq. It is
+     * transliteration, not translation: words and their order stay the same,
+     * LRC timestamps stay in place, and Latin-script lines are untouched. A
+     * failed request or an unexpected line count returns [text] unchanged, so
+     * a sidecar never loses lyrics.
      */
     internal fun romanize(
-        key: String,
         text: String,
-        endpoint: String = GROQ_URL,
+        endpoint: String = AKSHARAMUKHA_URL,
     ): String {
-        if (key.isBlank() || text.isBlank() || !needsRomanization(text)) return text
+        if (text.isBlank() || !needsRomanization(text)) return text
 
         val prefixes = ArrayList<String>()
         val lines = ArrayList<String>()
@@ -484,15 +861,13 @@ object Lyrics {
             .readTimeout(60, TimeUnit.SECONDS)
             .callTimeout(90, TimeUnit.SECONDS)
             .build()
-        // Only non-blank lines are sent. A model tends to drop blank lines when
-        // it counts, which used to look like a short answer and forced the
-        // original text to be kept. The blanks are restored from the input, so
-        // one blank line can never fail a whole song.
+        // Only non-blank lines are sent. Blank lines are restored from the
+        // input, so one blank line can never fail a whole song.
         val wanted = lines.indices.filter { lines[it].isNotBlank() }
         val converted = ArrayList<String>(wanted.size)
-        for (indexes in wanted.chunked(GROQ_MAX_LINES_PER_REQUEST)) {
+        for (indexes in wanted.chunked(ROMANIZE_CHUNK)) {
             val chunk = indexes.map { lines[it] }
-            val batch = romanizeChunk(client, endpoint, key, chunk) ?: return text
+            val batch = transliterateChunk(client, endpoint, chunk) ?: return text
             converted.addAll(batch)
         }
         var next = 0
@@ -512,13 +887,51 @@ object Lyrics {
         }
     }
 
-    private fun hasNonLatin(text: String): Boolean =
-        text.any { char ->
-            char.isLetter() && !Character.UnicodeScript.of(char.code)
-                .name.equals("LATIN", ignoreCase = true)
+    private fun hasNonLatin(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (Character.isLetter(codePoint)) {
+                val script = Character.UnicodeScript.of(codePoint)
+                if (script != Character.UnicodeScript.LATIN &&
+                    script != Character.UnicodeScript.COMMON &&
+                    script != Character.UnicodeScript.INHERITED
+                ) {
+                    return true
+                }
+            }
+            index += Character.charCount(codePoint)
         }
+        return false
+    }
 
-    /** True when the answer explains the meaning instead of spelling the sound. */
+    /** True when one line explains the meaning instead of spelling the sound. */
+    private fun lineLooksTranslated(source: String, output: String): Boolean {
+        if (!hasNonLatin(source)) return false
+        val words = Regex("[a-zA-Z']+").findAll(output.lowercase(Locale.ROOT))
+            .map { it.value }.toList()
+        if (words.isEmpty()) return false
+        val sourceLatin = Regex("[a-zA-Z']+")
+            .findAll(source.lowercase(Locale.ROOT))
+            .map { it.value }
+            .toSet()
+        val stopHits = words.count { it in ENGLISH_STOPWORDS && it !in sourceLatin }
+        val meaningHits = words.count { it in ENGLISH_MEANINGS && it !in sourceLatin }
+        if (stopHits >= 2 || meaningHits >= 2) return true
+        if (meaningHits == 1 && words.size <= 2) return true
+        // "I love you" has only two stopwords but is clearly English prose.
+        return words.size >= 2 && stopHits.toDouble() / words.size >= 0.5
+    }
+
+    private fun lineNeedsRepair(source: String, output: String): Boolean {
+        if (source.isBlank()) return false
+        val text = output.trim()
+        if (text.isEmpty()) return true
+        if (hasNonLatin(text)) return true
+        return lineLooksTranslated(source, text)
+    }
+
+    /** True when the whole answer looks like an English translation. */
     private fun looksTranslated(
         original: List<String>,
         output: List<String>,
@@ -529,81 +942,150 @@ object Lyrics {
             val source = original[index]
             if (!hasNonLatin(source)) continue
             checked += 1
-            val words = Regex("[a-zA-Z']+").findAll(
-                output.getOrElse(index) { "" }.lowercase(Locale.ROOT)
-            ).map { it.value }.toList()
-            if (words.isEmpty()) continue
-            val stopHits = words.count { it in ENGLISH_STOPWORDS }
-            // A word the source already spells in Latin is a real loanword,
-            // not a translation, so it never counts against the answer.
-            val sourceText = source.lowercase(Locale.ROOT)
-            val meaningHits = words.count {
-                it in ENGLISH_MEANINGS && it !in sourceText
-            }
-            if (
-                stopHits >= 2 ||
-                meaningHits >= 2 ||
-                (meaningHits == 1 && words.size <= 2)
-            ) {
+            if (lineLooksTranslated(source, output.getOrElse(index) { "" })) {
                 flagged += 1
             }
         }
         if (checked == 0 || flagged == 0) return false
-        if (checked <= 4) return true
+        if (checked <= 4) return flagged >= 1
         return flagged >= 2 && flagged.toDouble() / checked >= 0.15
     }
 
+    /** Aksharamukha source script for the dominant non-Latin script. */
+    private fun sourceScriptFor(text: String): String? {
+        val counts = HashMap<String, Int>()
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (Character.isLetter(codePoint)) {
+                val source = when (Character.UnicodeScript.of(codePoint)) {
+                    Character.UnicodeScript.DEVANAGARI -> "Devanagari"
+                    Character.UnicodeScript.BENGALI -> "Bengali"
+                    Character.UnicodeScript.GURMUKHI -> "Gurmukhi"
+                    Character.UnicodeScript.GUJARATI -> "Gujarati"
+                    Character.UnicodeScript.ORIYA -> "Oriya"
+                    Character.UnicodeScript.TAMIL -> "Tamil"
+                    Character.UnicodeScript.TELUGU -> "Telugu"
+                    Character.UnicodeScript.KANNADA -> "Kannada"
+                    Character.UnicodeScript.MALAYALAM -> "Malayalam"
+                    Character.UnicodeScript.SINHALA -> "Sinhala"
+                    Character.UnicodeScript.ARABIC -> "Arabic"
+                    Character.UnicodeScript.HEBREW -> "Hebrew"
+                    Character.UnicodeScript.THAI -> "Thai"
+                    Character.UnicodeScript.LAO -> "Lao"
+                    Character.UnicodeScript.TIBETAN -> "Tibetan"
+                    Character.UnicodeScript.KHMER -> "Khmer (Cambodian)"
+                    Character.UnicodeScript.MYANMAR -> "Burmese (Myanmar)"
+                    Character.UnicodeScript.CYRILLIC -> "Cyrillic (Russian)"
+                    else -> null
+                }
+                if (source != null) counts[source] = (counts[source] ?: 0) + 1
+            }
+            index += Character.charCount(codePoint)
+        }
+        return counts.maxByOrNull { it.value }?.key
+    }
+
     /**
-     * Romanize one small batch. JSON mode is preferred, but some Groq models
-     * reject it (HTTP 400); the prompt already asks for JSON, so a plain retry
-     * is safe and the same strict line-count check still applies.
+     * Transliterate one small batch, then retry any line left in the original
+     * script or translated into English. If it still fails after two retries
+     * the whole answer is rejected rather than saving a mixed or partial
+     * transliteration.
      */
-    private fun romanizeChunk(
+    private fun transliterateChunk(
         client: OkHttpClient,
         endpoint: String,
-        key: String,
         lines: List<String>,
     ): List<String>? {
-        val body = MAPPER.createObjectNode().apply {
-            put("model", GROQ_TEXT_MODEL)
-            put("temperature", 0)
-            put("max_completion_tokens", GROQ_MAX_COMPLETION_TOKENS)
-            // gpt-oss is a reasoning model. Low effort keeps its reasoning
-            // tokens small enough for the free per-minute limit, which a whole
-            // song otherwise hits after two batches.
-            put("reasoning_effort", "low")
-            putObject("response_format").put("type", "json_object")
-            putArray("messages").apply {
-                addObject().put("role", "system").put("content", ROMANIZE_SYSTEM)
-                addObject().put("role", "user").put(
-                    "content",
-                    MAPPER.writeValueAsString(
-                        mapOf(
-                            "instruction" to
-                                "Spell each line in English letters without translating. " +
-                                "Keep the original language, words and order.",
-                            "lines" to lines,
-                        )
-                    ),
-                )
+        val mapped = requestTransliteration(client, endpoint, lines)
+            ?.toMutableList() ?: return null
+        var attempts = 0
+        while (true) {
+            val bad = lines.indices.filter { lineNeedsRepair(lines[it], mapped[it]) }
+            if (bad.isEmpty()) break
+            if (attempts >= 2) return null
+            attempts += 1
+            val repairSources = bad.map { lines[it] }
+            val repaired = requestTransliteration(client, endpoint, repairSources)
+                ?: return null
+            for ((offset, position) in bad.withIndex()) {
+                mapped[position] = repaired[offset]
             }
         }
-        var reply = groqRequest(client, endpoint, key, body)
-        if (reply.status == 400 && body.has("response_format")) {
-            body.remove("response_format")
-            reply = groqRequest(client, endpoint, key, body)
+        return mapped
+    }
+
+    /**
+     * Call Aksharamukha once per run of lines that share a source script.
+     * Latin-only lines and scripts without a source mapping stay untouched.
+     * The reply must keep the exact line count, otherwise the batch fails.
+     */
+    private fun requestTransliteration(
+        client: OkHttpClient,
+        endpoint: String,
+        lines: List<String>,
+    ): List<String>? {
+        val output = ArrayList<String>(lines.size)
+        var index = 0
+        while (index < lines.size) {
+            val source = sourceScriptFor(lines[index])
+            var end = index + 1
+            while (end < lines.size && sourceScriptFor(lines[end]) == source) end++
+            val run = lines.subList(index, end)
+            if (source == null) {
+                output.addAll(run)
+            } else {
+                val text = aksharamukhaRequest(client, endpoint, source, run)
+                    ?: return null
+                val converted = text.replace("\r\n", "\n").replace('\r', '\n')
+                    .split("\n")
+                if (converted.size != run.size) return null
+                for (position in run.indices) {
+                    val value = converted[position].trim()
+                    if (run[position].isNotBlank() && value.isEmpty()) return null
+                    output.add(value)
+                }
+            }
+            index = end
         }
-        val returned = parseLines(reply.content ?: return null) ?: return null
-        if (returned.size != lines.size) return null
-        return lines.indices.map { index ->
-            val source = lines[index]
-            val value = returned[index].trim()
-            when {
-                source.isBlank() -> ""
-                value.isBlank() -> return null
-                else -> value
+        return if (output.size == lines.size) output else null
+    }
+
+    /** GET the public Aksharamukha web API with transient-failure retries. */
+    private fun aksharamukhaRequest(
+        client: OkHttpClient,
+        endpoint: String,
+        source: String,
+        lines: List<String>,
+    ): String? {
+        val base = endpoint.toHttpUrlOrNull() ?: return null
+        val url = base.newBuilder()
+            .addQueryParameter("source", source)
+            .addQueryParameter("target", AKSHARAMUKHA_TARGET)
+            .addQueryParameter("text", lines.joinToString("\n"))
+            .build()
+        for (attempt in 0..2) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "text/plain")
+                    .header("User-Agent", "ReelRelay/Android")
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        return response.body?.string()
+                    }
+                    if (response.code != 429 && response.code < 500) return null
+                }
+            } catch (_: Exception) {
+                // Network failure: retry below.
+            }
+            if (attempt < 2) {
+                runCatching { Thread.sleep(1_000L * (attempt + 1)) }
             }
         }
+        return null
     }
 
     private data class GroqReply(val status: Int, val content: String?)
@@ -646,23 +1128,6 @@ object Lyrics {
             runCatching { Thread.sleep(1_500L * (attempt + 1)) }
         }
         return reply
-    }
-
-    /** Extract the ``lines`` array from a JSON object, tolerating code fences. */
-    private fun parseLines(content: String): List<String>? {
-        var text = content.trim()
-        if (text.startsWith("```")) {
-            text = text.removePrefix("```json").removePrefix("```")
-                .removeSuffix("```").trim()
-        }
-        val start = text.indexOf('{')
-        val end = text.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        val node = runCatching { MAPPER.readTree(text.substring(start, end + 1)) }
-            .getOrNull() ?: return null
-        val array = node.path("lines")
-        if (!array.isArray) return null
-        return array.map { it.asText("") }
     }
 
     // ------------------------------------------------------- Groq Whisper --
@@ -844,21 +1309,84 @@ object Lyrics {
 
     // ------------------------------------------------------------- LRCLIB --
 
-    private fun fromLrclib(
+    private data class LrclibQuery(
+        val params: Map<String, String>,
+        val artist: String,
+        val title: String,
+    )
+
+    private fun fromLrclibResult(
         artist: String,
         title: String,
         album: String,
         duration: Int,
+        alternatives: List<Triple<String, String, String>> = emptyList(),
     ): Result? {
-        val params = linkedMapOf("track_name" to title, "artist_name" to artist)
-        if (album.isNotBlank()) params["album_name"] = album
-        val records = search(params) ?: return null
-        val candidates = if (records.isNotEmpty()) {
-            records
-        } else {
-            search(linkedMapOf("q" to "$artist $title")).orEmpty()
+        for (query in lrclibQueries(artist, title, album, alternatives)) {
+            val records = search(query.params) ?: return null
+            if (records.isEmpty()) continue
+            val result = pick(records, query.artist, query.title, duration)
+            if (result != null && result.available) return result
         }
-        return pick(candidates, artist, title, duration)
+        return null
+    }
+
+    /** Searches from broadest to narrowest, without duplicate requests. */
+    private fun lrclibQueries(
+        artist: String,
+        title: String,
+        album: String,
+        alternatives: List<Triple<String, String, String>>,
+    ): List<LrclibQuery> {
+        val queries = ArrayList<LrclibQuery>()
+        val seen = HashSet<List<Pair<String, String>>>()
+
+        fun add(params: Map<String, String>, targetArtist: String, targetTitle: String) {
+            val cleaned = LinkedHashMap<String, String>()
+            for ((key, value) in params) {
+                if (value.isNotBlank()) cleaned[key] = value.trim()
+            }
+            if (cleaned.isEmpty()) return
+            val signature = cleaned.entries.sortedBy { it.key }.map { it.key to it.value }
+            if (!seen.add(signature)) return
+            queries += LrclibQuery(cleaned, targetArtist, targetTitle)
+        }
+
+        fun addPair(targetArtist: String, targetTitle: String, targetAlbum: String) {
+            val structured = linkedMapOf(
+                "track_name" to targetTitle,
+                "artist_name" to targetArtist,
+            )
+            if (targetAlbum.isNotBlank()) structured["album_name"] = targetAlbum
+            add(structured, targetArtist, targetTitle)
+            add(linkedMapOf("q" to "$targetArtist $targetTitle"), targetArtist, targetTitle)
+        }
+
+        val baseAlbum = album.trim()
+        addPair(artist, title, baseAlbum)
+        if (baseAlbum.isNotBlank()) {
+            add(
+                linkedMapOf("track_name" to title, "artist_name" to artist),
+                artist,
+                title,
+            )
+        }
+        for ((altArtist, altTitle, altAlbum) in alternatives) {
+            if (!validArtist(altArtist) || !validTitle(altTitle)) continue
+            addPair(altArtist, altTitle, altAlbum)
+        }
+        val cleanTitle = stripTitleNoise(title)
+        if (cleanTitle.isNotBlank() && !cleanTitle.equals(title, ignoreCase = true)) {
+            add(
+                linkedMapOf("track_name" to cleanTitle, "artist_name" to artist),
+                artist,
+                cleanTitle,
+            )
+            add(linkedMapOf("q" to "$artist $cleanTitle"), artist, cleanTitle)
+        }
+        val fallback = cleanTitle.ifBlank { title }
+        add(linkedMapOf("q" to fallback), artist, fallback)
+        return queries
     }
 
     private fun search(params: Map<String, String>): List<JsonNode>? {
@@ -898,7 +1426,7 @@ object Lyrics {
             if (record.path("instrumental").asBoolean(false)) continue
             val track = record.path("trackName").asText("")
             if (NOISE.containsMatchIn(track) && !wantedNoise) continue
-            val recordDuration = record.path("duration").asInt(0)
+            val recordDuration = record.path("duration").asDouble(0.0).toInt()
             if (duration > 0 && recordDuration > 0 && kotlin.math.abs(duration - recordDuration) > 45) {
                 continue
             }
@@ -912,7 +1440,7 @@ object Lyrics {
             if (plain.isBlank() && synced.isNotBlank()) plain = plainFromSynced(synced)
             plain = cleanLyrics(plain)
             if (plain.length < 20) continue
-            if (!synced.contains(LRC_STAMP)) synced = ""
+            if (!hasTimestamps(synced)) synced = ""
 
             val score = titleScore * 3 + artistScore * 2 + durationScore(duration, recordDuration)
             if (score > bestScore) {
@@ -923,15 +1451,18 @@ object Lyrics {
         return best
     }
 
-    private fun plainFromSynced(synced: String): String = synced.lines()
-        .filter { it.isNotBlank() }
-        .joinToString("\n") { LRC_STAMP.replace(it, "").trim() }
+    private fun plainFromSynced(synced: String): String = synced
+        .replace("\r\n", "\n")
+        .split("\n")
+        .filter { !LRC_META.matches(it) }
+        .joinToString("\n") { LRC_STAMP.replace(it, "").trimEnd() }
+        .trim()
 
     private fun cleanSynced(value: String): String = value
         .replace("\r\n", "\n")
-        .lines()
-        .filter { it.contains(LRC_STAMP) }
-        .joinToString("\n")
+        .split("\n")
+        .filter { line -> !LRC_META.matches(line) && LRC_STAMP.containsMatchIn(line) }
+        .joinToString("\n") { it.trimEnd() }
         .trim()
 
     private fun durationScore(query: Int, candidate: Int): Double {
@@ -954,8 +1485,9 @@ object Lyrics {
             right = right.removePrefix("$prefix ").trim()
         }
         if (left == right) return 1.0
-        if (left.contains(right) || right.contains(left)) return 0.92
-        return wordOverlap(left, right)
+        var score = sequenceRatio(left, right)
+        if (left.contains(right) || right.contains(left)) score = maxOf(score, 0.92)
+        return score
     }
 
     private fun artistScore(query: String, candidate: String): Double {
@@ -968,23 +1500,45 @@ object Lyrics {
         val leftWords = left.split(" ").toSet() - ignored
         val rightWords = right.split(" ").toSet() - ignored
         if (leftWords.isEmpty()) return 0.0
-        return (leftWords intersect rightWords).size.toDouble() / leftWords.size
+        val overlap = (leftWords intersect rightWords).size.toDouble() / leftWords.size
+        return maxOf(overlap, sequenceRatio(left, right) * 0.9)
     }
 
-    private fun wordOverlap(left: String, right: String): Double {
-        val a = left.split(" ").toSet()
-        val b = right.split(" ").toSet()
-        if (a.isEmpty() || b.isEmpty()) return 0.0
-        return (a intersect b).size.toDouble() / maxOf(a.size, b.size)
+    private fun sequenceRatio(left: String, right: String): Double {
+        if (left.isEmpty() && right.isEmpty()) return 1.0
+        if (left.isEmpty() || right.isEmpty()) return 0.0
+        var previous = IntArray(right.length + 1)
+        var current = IntArray(right.length + 1)
+        for (i in 1..left.length) {
+            for (j in 1..right.length) {
+                current[j] = if (left[i - 1] == right[j - 1]) {
+                    previous[j - 1] + 1
+                } else {
+                    maxOf(previous[j], current[j - 1])
+                }
+            }
+            val swap = previous
+            previous = current
+            current = swap
+            current.fill(0)
+        }
+        return 2.0 * previous[right.length] / (left.length + right.length)
     }
 
     private fun core(value: String): String = normalize(BRACKETS.replace(value, " "))
 
-    private fun normalize(value: String): String = value
-        .lowercase(Locale.US)
-        .replace("&", " and ")
-        .replace("’", "'")
-        .replace(Regex("[^\\p{L}\\p{N}']+"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private fun normalize(value: String): String {
+        val decomposed = java.text.Normalizer.normalize(
+            value,
+            java.text.Normalizer.Form.NFKD,
+        )
+        val plain = decomposed.replace(Regex("\\p{M}+"), "")
+        return plain
+            .lowercase(Locale.US)
+            .replace("&", " and ")
+            .replace("’", "'")
+            .replace(Regex("[^\\p{L}\\p{N}']+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
 }

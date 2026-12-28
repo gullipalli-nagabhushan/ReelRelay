@@ -7,7 +7,7 @@ import org.junit.Test
 class CookieJarTest {
 
     @Test
-    fun `instagram and facebook domains route to their own jars`() {
+    fun `instagram facebook and youtube domains route to their own jars`() {
         assertEquals(
             CookieStore.PLATFORM_INSTAGRAM,
             cookiePlatformForDomain(".instagram.com"),
@@ -24,7 +24,26 @@ class CookieJarTest {
             CookieStore.PLATFORM_FACEBOOK,
             cookiePlatformForDomain("fb.watch"),
         )
-        assertNull(cookiePlatformForDomain("youtube.com"))
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookiePlatformForDomain("youtube.com"),
+        )
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookiePlatformForDomain(".youtube.com"),
+        )
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookiePlatformForDomain("www.youtube.com"),
+        )
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookiePlatformForDomain("youtu.be"),
+        )
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookiePlatformForDomain(".google.com"),
+        )
         assertNull(cookiePlatformForDomain(""))
     }
 
@@ -42,7 +61,14 @@ class CookieJarTest {
             CookieStore.PLATFORM_FACEBOOK,
             cookiePlatformForUrl("https://www.facebook.com/watch?v=1"),
         )
-        assertNull(cookiePlatformForUrl("https://www.youtube.com/watch?v=abc"))
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookiePlatformForUrl("https://www.youtube.com/watch?v=abc"),
+        )
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookiePlatformForUrl("https://youtu.be/abc"),
+        )
         assertNull(cookiePlatformForUrl("not a url"))
     }
 
@@ -60,8 +86,19 @@ class CookieJarTest {
                 ".facebook.com\tTRUE\t/\tTRUE\t0\tc_user\t123"
             ),
         )
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookieLinePlatform(
+                ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tx"
+            ),
+        )
+        assertEquals(
+            CookieStore.PLATFORM_YOUTUBE,
+            cookieLinePlatform(
+                "#HttpOnly_.google.com\tTRUE\t/\tTRUE\t0\tSAPISID\ty"
+            ),
+        )
         assertNull(cookieLinePlatform("# Netscape HTTP Cookie File"))
-        assertNull(cookieLinePlatform(".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tx"))
         assertNull(cookieLinePlatform(""))
     }
 }

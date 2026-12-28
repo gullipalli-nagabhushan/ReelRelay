@@ -329,6 +329,70 @@ def test_api_lyrics_returns_free_description_lyrics(
     assert "We're no strangers to love" in payload["lyrics"]["text"]
 
 
+def test_api_prepare_rejects_audio_with_missing_lyrics(
+    client: TestClient, sample_info: dict
+) -> None:
+    sample_info["description"] = ""
+    response = client.get(
+        "/api/prepare",
+        params={
+            "url": URL,
+            "kind": "audio",
+            "profile": "mp3_320",
+            "lyrics_sidecar": "1",
+        },
+    )
+
+    assert response.status_code == 422
+    payload = response.json()
+    assert payload["ok"] is False
+    assert "Untick Get lyrics" in payload["error"]
+    assert payload["lyrics"]["available"] is False
+
+
+def test_api_prepare_returns_the_lrc_sidecar_url_when_lyrics_exist(
+    client: TestClient, sample_info: dict
+) -> None:
+    sample_info["description"] = (
+        "Lyrics:\n"
+        "[Verse 1]\n"
+        "We're no strangers to love\n"
+        "You know the rules and so do I\n"
+        "A full commitment's what I'm thinking of\n"
+    )
+    payload = client.get(
+        "/api/prepare",
+        params={
+            "url": URL,
+            "kind": "audio",
+            "profile": "mp3_320",
+            "lyrics_sidecar": "1",
+        },
+    ).json()
+
+    assert payload["ok"] is True
+    assert payload["plan"]["lyrics_sidecar"] is True
+    assert payload["lrc_url"].startswith("/api/lrc?")
+    query = parse_qs(urlparse(payload["download_url"]).query)
+    assert query["lyrics_sidecar"] == ["1"]
+
+
+def test_preview_includes_the_get_lyrics_playlist_script(
+    client: TestClient,
+) -> None:
+    body = client.post("/preview", data={"media_url": URL}).text
+
+    for marker in (
+        "verifyLyricsForDownload",
+        "runPlaylistBatch",
+        "Select at least one video in the playlist first.",
+        "No videos selected",
+        "Untick Get lyrics",
+        "Get lyrics",
+    ):
+        assert marker in body
+
+
 def test_api_prepare_forwards_ai_flags(client: TestClient, sample_info: dict) -> None:
     sample_info["description"] = (
         "Lyrics:\n"
