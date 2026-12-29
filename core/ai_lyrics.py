@@ -56,9 +56,7 @@ _MAX_DESCRIPTION = 12_000
 _ERROR_TTL = 60.0
 _SEGMENT_CHUNK = 80
 _NON_LATIN_MIN = 8
-_NON_LATIN_RATIO = 0.2
 _LRC_PREFIX = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.,]\d{1,3})?\])+)(.*)$")
-_ROMANIZE_CHUNK = 40
 # Script name prefixes reported by unicodedata mapped to Aksharamukha's
 # source script names.
 _AKSHARAMUKHA_SOURCES = {
@@ -634,10 +632,8 @@ def _interpret_description(description: str, *, title: str, artist: str) -> dict
         "Set has_lyrics to true only when the description contains the actual "
         "lyric text, not a credit line such as 'Lyrics: Stock Aitken Waterman'. "
         "When has_lyrics is true, copy the complete lyric block verbatim into "
-        "the lyrics field, preserving every word and line break. Keep lyrics in "
-        "their original language and script; if the description puts a "
-        "translation, transliteration or romanization next to the original, "
-        "copy only the original-language block, never the English translation. "
+        "the lyrics field, preserving every word and line break. Keep lyrics "
+        "in their original language. "
         "Never invent, complete, translate, paraphrase or guess lyrics. "
         "warnings is an array of short strings; use [] when there are none."
     )
@@ -1134,19 +1130,19 @@ def _preserves_words(raw: str, formatted: str, *, per_line: bool = False) -> boo
 
 
 def _needs_romanization(text: str) -> bool:
-    """True when the lyrics use a non-Latin script that should be romanized."""
-    letters = [char for char in str(text or "") if char.isalpha()]
-    if not letters:
-        return False
+    """True when the lyrics use a non-Latin script that should be romanized.
+
+    A single non-Latin stanza in an otherwise English song still needs it, so
+    the check counts non-Latin letters instead of requiring a minimum share of
+    the whole song. Short Latin snippets, digits and punctuation still do not
+    trigger a request.
+    """
     non_latin = sum(
         1
-        for char in letters
-        if not unicodedata.name(char, "").startswith("LATIN")
+        for char in str(text or "")
+        if char.isalpha() and not unicodedata.name(char, "").startswith("LATIN")
     )
-    return (
-        non_latin >= _NON_LATIN_MIN
-        and non_latin / len(letters) >= _NON_LATIN_RATIO
-    )
+    return non_latin >= _NON_LATIN_MIN
 
 
 def _has_non_latin(text: str) -> bool:
@@ -1275,55 +1271,37 @@ def _aksharamukha(source: str, text: str) -> str | None:
 
 
 def _transliterate_lines(lines: list[str]) -> list[str] | None:
-    """Spell non-blank lines in Latin letters with Aksharamukha.
+    """Spell each non-blank line in Latin letters with Aksharamukha.
 
-    Lines are grouped by their source script so one request handles the whole
-    song in the usual case. The reply must keep the same line count; otherwise
+    Every lyric line is sent to Aksharamukha on its own. Latin-only lines are
+    returned untouched. A reply for one line must be a single line; otherwise
     the whole answer is rejected and the caller keeps the original lyrics.
     """
     output: list[str] = []
-    pending: list[str] = []
-    pending_source: str | None = None
-
-    def flush() -> bool:
-        nonlocal pending, pending_source
-        if not pending:
-            return True
-        source = pending_source
-        if source is None:
-            output.extend(pending)
-            pending = []
-            return True
-        reply = _aksharamukha(source, "\n".join(pending))
-        if reply is None:
-            return False
-        reply = reply.replace("\r\n", "\n").replace("\r", "\n")
-        converted = reply.split("\n")
-        if len(converted) != len(pending):
-            logger.info("Aksharamukha returned an unexpected line count")
-            return False
-        output.extend(line.strip() for line in converted)
-        pending = []
-        return True
-
     for line in lines:
         if not str(line).strip():
+            output.append(line)
             continue
         source = _dominant_script_source(line)
-        if source != pending_source or len(pending) >= _ROMANIZE_CHUNK:
-            if not flush():
-                return None
-            pending_source = source
-        pending.append(line)
-    if not flush():
-        return None
+        if source is None:
+            output.append(line)
+            continue
+        reply = _aksharamukha(source, line)
+        if reply is None:
+            return None
+        reply = reply.replace("\r\n", "\n").replace("\r", "\n")
+        converted = reply.split("\n")
+        if len(converted) != 1:
+            logger.info("Aksharamukha returned an unexpected line count")
+            return None
+        output.append(converted[0].strip())
     if len(output) != len(lines):
         return None
     return output
 
 
 def _romanize_chunked(values: list[str]) -> list[str] | None:
-    """Transliterate in small batches and keep blank lines untouched.
+    """Transliterate line by line and keep blank lines untouched.
 
     Only non-blank lines are sent; the blanks are put back afterwards so one
     blank line can never fail a whole song. Every returned line is checked: a
@@ -1335,22 +1313,15 @@ def _romanize_chunked(values: list[str]) -> list[str] | None:
     if not wanted:
         return ["" for _ in values]
 
-    converted: list[str] = []
-    for start in range(0, len(wanted), _ROMANIZE_CHUNK):
-        indexes = wanted[start : start + _ROMANIZE_CHUNK]
-        chunk = [values[index] for index in indexes]
-        mapped = _transliterate_lines(chunk)
+    output = ["" for _ in values]
+    for index in wanted:
+        source = values[index]
+        mapped = _transliterate_lines([source])
         if mapped is None:
             return None
+        value = mapped[0]
         attempts = 0
-        while True:
-            bad = [
-                position
-                for position, (source, value) in enumerate(zip(chunk, mapped))
-                if _line_needs_repair(source, value)
-            ]
-            if not bad:
-                break
+        while _line_needs_repair(source, value):
             if attempts >= 2:
                 logger.info(
                     "Lyrics transliteration still had translated or "
@@ -1359,22 +1330,11 @@ def _romanize_chunked(values: list[str]) -> list[str] | None:
                 )
                 return None
             attempts += 1
-            repaired_sources = [chunk[position] for position in bad]
-            repaired = _transliterate_lines(repaired_sources)
+            repaired = _transliterate_lines([source])
             if repaired is None:
                 return None
-            for position, value in zip(bad, repaired):
-                mapped[position] = value
-        converted.extend(mapped)
-
-    output: list[str] = []
-    next_line = 0
-    for line in values:
-        if line.strip():
-            output.append(converted[next_line])
-            next_line += 1
-        else:
-            output.append("")
+            value = repaired[0]
+        output[index] = value
     return output
 
 

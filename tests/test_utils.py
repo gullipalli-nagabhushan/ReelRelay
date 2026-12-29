@@ -91,7 +91,9 @@ def test_compact_number() -> None:
 
 
 def test_sanitize_filename() -> None:
-    assert sanitize_filename('a/b:c*?"<>|d') == "abcd"
+    assert sanitize_filename('a/b:c*?"<>d') == "abcd"
+    assert sanitize_filename("Hangova - Video Song | DC | Lokesh") == "Hangova - Video Song"
+    assert sanitize_filename("  | trailing") == "download"
     assert sanitize_filename("  ...  ") == "download"
     assert sanitize_filename("CON") == "_CON"
     assert sanitize_filename("x" * 300, max_length=20) == "x" * 20

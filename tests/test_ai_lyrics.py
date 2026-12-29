@@ -292,9 +292,59 @@ def test_non_latin_lyrics_are_romanized_for_a_sidecar(
     # The words are read, not translated, and the shared cache keeps the
     # original script so an embedded copy is unaffected.
     assert result.plain == original
-    # The timed lines were built from the same text, so one transliteration
-    # call serves both the plain and synced copies.
-    assert calls == [("Tamil", original)]
+    # Each lyric line is transliterated on its own. The timed lines were built
+    # from the same text, so the plain answer also serves the synced copy.
+    assert calls == [
+        ("Tamil", "காதல் என்பது ஒரு பூ"),
+        ("Tamil", "அது வாடினாலும் மணம் வீசும்"),
+    ]
+
+
+def test_mixed_lyrics_romanize_even_when_non_latin_share_is_low(
+    groq_ready: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    english = [
+        "You're my hangova",
+        "Just one more look and I'll lose my soul",
+        "Every little move got me off beat",
+        "One touch baby and I ain't the same",
+        "Slow hands warm in the backseat heat",
+        "Dancing in the moonlight till the morning comes",
+    ]
+    tamil = [
+        "மெளன ராகங்கள் பேசுதே, உனது சுவாசங்கள் சேருதே",
+        "நிலவின் சாரலில் இரவு நீளுதே",
+    ]
+    romanized_tamil = [
+        "melana rakankal pechuthe, unathu chuvachankal cheruthe",
+        "nilavin charalil iravu niluthe",
+    ]
+    lines = english + tamil
+    result = lyrics.Result(
+        source=lyrics.SOURCE_LRCLIB,
+        plain="\n".join(lines),
+        synced="\n".join(
+            f"[00:{index:02d}.00]{line}" for index, line in enumerate(lines, 1)
+        ),
+    )
+    calls: list[tuple[str, str]] = []
+
+    def aksharamukha(source: str, text: str) -> str:
+        calls.append((source, text))
+        mapping = dict(zip(tamil, romanized_tamil))
+        return "\n".join(mapping[line] for line in text.split("\n"))
+
+    monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
+
+    romanized = ai_lyrics.romanize(result)
+
+    assert romanized.plain == "\n".join(english + romanized_tamil)
+    expected_synced = english + romanized_tamil
+    assert romanized.synced.splitlines() == [
+        f"[00:{index:02d}.00]{line}"
+        for index, line in enumerate(expected_synced, 1)
+    ]
+    assert calls == [("Tamil", tamil[0]), ("Tamil", tamil[1])]
 
 
 def test_latin_lyrics_are_never_sent_to_aksharamukha(
@@ -363,7 +413,7 @@ def test_romanization_rejects_a_mismatched_line_count(
     monkeypatch.setattr(
         ai_lyrics,
         "_aksharamukha",
-        lambda source, text: "kaadhal enbadhu oru poo",
+        lambda source, text: "kaadhal enbadhu oru poo\nathu vaadinaalum manam veesum",
     )
 
     assert ai_lyrics.romanize(result) is result
@@ -387,10 +437,11 @@ def test_romanization_rejects_an_english_translation(
         "Your memories are in my life",
         "They fall like a rain that never leaves",
     ]
+    mapping = dict(zip(result.plain.splitlines(), translation))
     monkeypatch.setattr(
         ai_lyrics,
         "_aksharamukha",
-        lambda source, text: "\n".join(translation),
+        lambda source, text: mapping[text],
     )
 
     assert ai_lyrics.romanize(result) is result
@@ -405,35 +456,41 @@ def test_romanization_rejects_a_lone_translated_word(
         source=lyrics.SOURCE_LRCLIB,
         plain="എന്റെ പുസ്തകം\nനിന്റെ പുസ്തകം",
     )
+    mapping = {
+        "എന്റെ പുസ്തകം": "my book",
+        "നിന്റെ പുസ്തകം": "your book",
+    }
     monkeypatch.setattr(
         ai_lyrics,
         "_aksharamukha",
-        lambda source, text: "my book\nyour book",
+        lambda source, text: mapping[text],
     )
 
     assert ai_lyrics.romanize(result) is result
 
 
-def test_long_lyrics_are_romanized_in_batches(
+def test_long_lyrics_are_romanized_line_by_line(
     groq_ready: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = lyrics.Result(
         source=lyrics.SOURCE_LRCLIB,
         plain="\n".join(f"காதல் வரி {index}" for index in range(1, 46)),
     )
-    calls: list[int] = []
+    calls: list[str] = []
 
     def aksharamukha(source: str, text: str) -> str:
-        lines = text.split("\n")
-        calls.append(len(lines))
-        return "\n".join(f"kaadhal vari {index}" for index in range(1, len(lines) + 1))
+        calls.append(text)
+        index = text.rsplit(" ", 1)[1]
+        return f"kaadhal vari {index}"
 
     monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
 
     romanized = ai_lyrics.romanize(result)
 
-    assert calls == [40, 5]
-    assert romanized.plain.splitlines()[-1] == "kaadhal vari 5"
+    assert len(calls) == 45
+    assert calls[0] == "காதல் வரி 1"
+    assert calls[-1] == "காதல் வரி 45"
+    assert romanized.plain.splitlines()[-1] == "kaadhal vari 45"
 
 
 def test_bad_synced_romanization_falls_back_to_untimed_phonetics(
@@ -444,14 +501,16 @@ def test_bad_synced_romanization_falls_back_to_untimed_phonetics(
         plain="காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்",
         synced="[00:01.00]முதல் வரி\n[00:05.00]இரண்டாம் வரி",
     )
-    calls = {"count": 0}
+    mapping = {
+        "காதல் என்பது ஒரு பூ": "kaadhal enbadhu oru poo",
+        "அது வாடினாலும் மணம் வீசும்": "athu vaadinaalum manam veesum",
+        # The timed block is different text; make the service translate it.
+        "முதல் வரி": "The first line",
+        "இரண்டாம் வரி": "And the second line",
+    }
 
     def aksharamukha(source: str, text: str) -> str:
-        calls["count"] += 1
-        if calls["count"] == 1:
-            return "kaadhal enbadhu oru poo\nathu vaadinaalum manam veesum"
-        # The timed block is a different text; make the service translate it.
-        return "The first line\nAnd the second line"
+        return mapping[text]
 
     monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
 
@@ -476,7 +535,7 @@ def test_blank_lines_are_not_sent_to_aksharamukha(
             "உன் நினைவுகள் என் உயிரில்"
         ),
     )
-    seen: list[list[str]] = []
+    seen: list[str] = []
     mapping = {
         "காதல் என்பது ஒரு பூ": "kaadhal enbadhu oru poo",
         "அது வாடினாலும் மணம் வீசும்": "athu vaadinaalum manam veesum",
@@ -484,20 +543,17 @@ def test_blank_lines_are_not_sent_to_aksharamukha(
     }
 
     def aksharamukha(source: str, text: str) -> str:
-        lines = text.split("\n")
-        seen.append(lines)
-        return "\n".join(mapping[line] for line in lines)
+        seen.append(text)
+        return mapping[text]
 
     monkeypatch.setattr(ai_lyrics, "_aksharamukha", aksharamukha)
 
     romanized = ai_lyrics.romanize(result)
 
     assert seen == [
-        [
-            "காதல் என்பது ஒரு பூ",
-            "அது வாடினாலும் மணம் வீசும்",
-            "உன் நினைவுகள் என் உயிரில்",
-        ]
+        "காதல் என்பது ஒரு பூ",
+        "அது வாடினாலும் மணம் வீசும்",
+        "உன் நினைவுகள் என் உயிரில்",
     ]
     assert romanized.plain.splitlines() == [
         "kaadhal enbadhu oru poo",
@@ -506,6 +562,30 @@ def test_blank_lines_are_not_sent_to_aksharamukha(
         "",
         "un ninaivugal en uyiril",
     ]
+
+
+def test_description_prompt_asks_for_original_language_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, str]] = []
+
+    def chat(messages: list[dict[str, str]]) -> str:
+        captured.extend(messages)
+        return "{}"
+
+    monkeypatch.setattr(ai_lyrics, "_chat", chat)
+
+    ai_lyrics._interpret_description(
+        "Lyrics:\nகாதல் என்பது ஒரு பூ",
+        title="Hangova",
+        artist="Sun TV",
+    )
+
+    system = captured[0]["content"]
+    assert "Keep lyrics in their original language." in system
+    assert "romanization" not in system.lower()
+    assert "transliteration" not in system.lower()
+    assert "translation" not in system.lower()
 
 
 def test_script_detection_maps_indic_languages() -> None:

@@ -14,14 +14,8 @@ class LyricsRomanizeTest {
     @Test
     fun `tamil lrc is spelled phonetically and keeps its timings`() {
         val server = MockWebServer()
-        server.enqueue(
-            aksharamukhaResponse(
-                listOf(
-                    "kathal enpathu oru pu",
-                    "athu vadinalum manam visum",
-                )
-            )
-        )
+        server.enqueue(aksharamukhaResponse(listOf("kathal enpathu oru pu")))
+        server.enqueue(aksharamukhaResponse(listOf("athu vadinalum manam visum")))
         server.start()
         try {
             val text = (
@@ -42,13 +36,69 @@ class LyricsRomanizeTest {
             val request = server.takeRequest()
             assertEquals("GET", request.method)
             assertNull(request.getHeader("Authorization"))
-            val url = request.requestUrl!!
-            assertEquals("Tamil", url.queryParameter("source"))
-            assertEquals("RomanColloquial", url.queryParameter("target"))
+            val first = request.requestUrl!!
+            assertEquals("Tamil", first.queryParameter("source"))
+            assertEquals("RomanColloquial", first.queryParameter("target"))
             assertEquals(
-                "காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்",
-                url.queryParameter("text"),
+                "காதல் என்பது ஒரு பூ",
+                first.queryParameter("text"),
             )
+            val second = server.takeRequest().requestUrl!!
+            assertEquals("Tamil", second.queryParameter("source"))
+            assertEquals(
+                "அது வாடினாலும் மணம் வீசும்",
+                second.queryParameter("text"),
+            )
+            assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `mixed english and tamil lrc romanizes the tamil lines`() {
+        val server = MockWebServer()
+        val romanizedTamil = listOf(
+            "melana rakankal pechuthe, unathu chuvachankal cheruthe",
+            "nilavin charalil iravu niluthe",
+        )
+        server.enqueue(aksharamukhaResponse(listOf(romanizedTamil[0])))
+        server.enqueue(aksharamukhaResponse(listOf(romanizedTamil[1])))
+        server.start()
+        try {
+            val english = listOf(
+                "You're my hangova",
+                "Just one more look and I'll lose my soul",
+                "Every little move got me off beat",
+                "One touch baby and I ain't the same",
+                "Slow hands warm in the backseat heat",
+                "Dancing in the moonlight till the morning comes",
+            )
+            val tamil = listOf(
+                "மெளன ராகங்கள் பேசுதே, உனது சுவாசங்கள் சேருதே",
+                "நிலவின் சாரலில் இரவு நீளுதே",
+            )
+            val lines = english + tamil
+            val text = lines.mapIndexed { index, line ->
+                "[00:${(index + 1).toString().padStart(2, '0')}.00]$line"
+            }.joinToString("\n")
+
+            val result = Lyrics.romanize(
+                text,
+                server.url("/api/public").toString(),
+            )
+
+            val expected = (english + romanizedTamil).mapIndexed { index, line ->
+                "[00:${(index + 1).toString().padStart(2, '0')}.00]$line"
+            }.joinToString("\n")
+            assertEquals(expected, result)
+            val first = server.takeRequest().requestUrl!!
+            assertEquals("Tamil", first.queryParameter("source"))
+            assertEquals(tamil[0], first.queryParameter("text"))
+            val second = server.takeRequest().requestUrl!!
+            assertEquals("Tamil", second.queryParameter("source"))
+            assertEquals(tamil[1], second.queryParameter("text"))
+            assertEquals(2, server.requestCount)
         } finally {
             server.shutdown()
         }
@@ -96,10 +146,11 @@ class LyricsRomanizeTest {
     }
 
     @Test
-    fun `long lyrics are romanized in batches`() {
+    fun `long lyrics are romanized line by line`() {
         val server = MockWebServer()
-        server.enqueue(aksharamukhaResponse((1..40).map { "line $it" }))
-        server.enqueue(aksharamukhaResponse(listOf("line 41")))
+        repeat(41) { index ->
+            server.enqueue(aksharamukhaResponse(listOf("line ${index + 1}")))
+        }
         server.start()
         try {
             val text = (1..41).joinToString("\n") { "காதல் வரி $it" }
@@ -113,7 +164,12 @@ class LyricsRomanizeTest {
                 (1..41).joinToString("\n") { "line $it" },
                 result,
             )
-            assertEquals(2, server.requestCount)
+            assertEquals(41, server.requestCount)
+            repeat(41) { index ->
+                val sent = server.takeRequest().requestUrl!!
+                    .queryParameter("text")
+                assertEquals("காதல் வரி ${index + 1}", sent)
+            }
         } finally {
             server.shutdown()
         }
@@ -122,15 +178,9 @@ class LyricsRomanizeTest {
     @Test
     fun `blank lines are restored without being sent`() {
         val server = MockWebServer()
-        server.enqueue(
-            aksharamukhaResponse(
-                listOf(
-                    "kathal enpathu oru pu",
-                    "athu vadinalum manam visum",
-                    "un ninaivugal en uyiril",
-                )
-            )
-        )
+        server.enqueue(aksharamukhaResponse(listOf("kathal enpathu oru pu")))
+        server.enqueue(aksharamukhaResponse(listOf("athu vadinalum manam visum")))
+        server.enqueue(aksharamukhaResponse(listOf("un ninaivugal en uyiril")))
         server.start()
         try {
             val text = "காதல் என்பது ஒரு பூ\n\nஅது வாடினாலும் மணம் வீசும்\n\nஉன் நினைவுகள் என் உயிரில்"
@@ -145,10 +195,17 @@ class LyricsRomanizeTest {
                     "un ninaivugal en uyiril",
                 result,
             )
-            val sent = server.takeRequest().requestUrl!!.queryParameter("text")
             assertEquals(
-                "காதல் என்பது ஒரு பூ\nஅது வாடினாலும் மணம் வீசும்\nஉன் நினைவுகள் என் உயிரில்",
-                sent,
+                "காதல் என்பது ஒரு பூ",
+                server.takeRequest().requestUrl!!.queryParameter("text"),
+            )
+            assertEquals(
+                "அது வாடினாலும் மணம் வீசும்",
+                server.takeRequest().requestUrl!!.queryParameter("text"),
+            )
+            assertEquals(
+                "உன் நினைவுகள் என் உயிரில்",
+                server.takeRequest().requestUrl!!.queryParameter("text"),
             )
         } finally {
             server.shutdown()
@@ -175,9 +232,16 @@ class LyricsRomanizeTest {
     }
 
     @Test
-    fun `a mismatched line count keeps the original script`() {
+    fun `a multi-line reply for one lyric keeps the original script`() {
         val server = MockWebServer()
-        server.enqueue(aksharamukhaResponse(listOf("kathal enpathu oru pu")))
+        server.enqueue(
+            aksharamukhaResponse(
+                listOf(
+                    "kathal enpathu oru pu",
+                    "athu vadinalum manam visum",
+                )
+            )
+        )
         server.start()
         try {
             val text = "[00:01.00]காதல் என்பது ஒரு பூ\n[00:05.00]அது வாடினாலும் மணம் வீசும்"
@@ -199,10 +263,7 @@ class LyricsRomanizeTest {
         repeat(3) {
             server.enqueue(
                 aksharamukhaResponse(
-                    listOf(
-                        "Love is a flower",
-                        "Even when it wilts the scent is in the air",
-                    )
+                    listOf("Love is a flower")
                 )
             )
         }
@@ -225,14 +286,7 @@ class LyricsRomanizeTest {
     fun `a lone translated word is rejected`() {
         val server = MockWebServer()
         repeat(3) {
-            server.enqueue(
-                aksharamukhaResponse(
-                    listOf(
-                        "my book",
-                        "your book",
-                    )
-                )
-            )
+            server.enqueue(aksharamukhaResponse(listOf("my book")))
         }
         server.start()
         try {
@@ -255,10 +309,7 @@ class LyricsRomanizeTest {
         repeat(3) {
             server.enqueue(
                 aksharamukhaResponse(
-                    listOf(
-                        "காதல் என்பது ஒரு பூ",
-                        "அது வாடினாலும் மணம் வீசும்",
-                    )
+                    listOf("காதல் என்பது ஒரு பூ")
                 )
             )
         }

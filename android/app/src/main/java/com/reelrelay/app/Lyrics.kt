@@ -31,7 +31,6 @@ object Lyrics {
     private const val SEARCH_URL = "https://lrclib.net/api/search"
     private const val AKSHARAMUKHA_URL = "https://www.aksharamukha.com/api/public"
     private const val AKSHARAMUKHA_TARGET = "RomanColloquial"
-    private const val ROMANIZE_CHUNK = 40
     private const val GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
     private const val GROQ_AUDIO_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
     private const val GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -804,16 +803,17 @@ object Lyrics {
     /**
      * True when the text uses a non-Latin script that is worth romanizing.
      *
-     * Short Latin snippets, digits and punctuation do not trigger a request.
+     * A single non-Latin stanza in an otherwise English song still needs it,
+     * so the check counts non-Latin letters instead of requiring a minimum
+     * share of the whole song. Short Latin snippets, digits and punctuation
+     * do not trigger a request.
      */
     internal fun needsRomanization(text: String): Boolean {
-        var letters = 0
         var nonLatin = 0
         var index = 0
         while (index < text.length) {
             val codePoint = text.codePointAt(index)
             if (Character.isLetter(codePoint)) {
-                letters += 1
                 val script = Character.UnicodeScript.of(codePoint)
                 if (
                     script != Character.UnicodeScript.LATIN &&
@@ -825,7 +825,7 @@ object Lyrics {
             }
             index += Character.charCount(codePoint)
         }
-        return nonLatin >= 8 && letters > 0 && nonLatin.toDouble() / letters >= 0.2
+        return nonLatin >= 8
     }
 
     /**
@@ -861,14 +861,14 @@ object Lyrics {
             .readTimeout(60, TimeUnit.SECONDS)
             .callTimeout(90, TimeUnit.SECONDS)
             .build()
-        // Only non-blank lines are sent. Blank lines are restored from the
-        // input, so one blank line can never fail a whole song.
+        // Only non-blank lines are sent, each on its own. Blank lines are
+        // restored from the input, so one blank line can never fail a song.
         val wanted = lines.indices.filter { lines[it].isNotBlank() }
         val converted = ArrayList<String>(wanted.size)
-        for (indexes in wanted.chunked(ROMANIZE_CHUNK)) {
-            val chunk = indexes.map { lines[it] }
-            val batch = transliterateChunk(client, endpoint, chunk) ?: return text
-            converted.addAll(batch)
+        for (index in wanted) {
+            val mapped = transliterateLine(client, endpoint, lines[index])
+                ?: return text
+            converted.add(mapped)
         }
         var next = 0
         val romanized = lines.map { line ->
@@ -987,68 +987,45 @@ object Lyrics {
     }
 
     /**
-     * Transliterate one small batch, then retry any line left in the original
-     * script or translated into English. If it still fails after two retries
-     * the whole answer is rejected rather than saving a mixed or partial
-     * transliteration.
+     * Transliterate one lyric line, then retry it if the answer kept the
+     * original script or was translated into English. After two retries the
+     * whole answer is rejected rather than saving a mixed transliteration.
      */
-    private fun transliterateChunk(
+    private fun transliterateLine(
         client: OkHttpClient,
         endpoint: String,
-        lines: List<String>,
-    ): List<String>? {
-        val mapped = requestTransliteration(client, endpoint, lines)
-            ?.toMutableList() ?: return null
+        line: String,
+    ): String? {
+        val source = sourceScriptFor(line) ?: return line
+        var mapped = requestTransliteration(client, endpoint, source, line)
+            ?: return null
         var attempts = 0
-        while (true) {
-            val bad = lines.indices.filter { lineNeedsRepair(lines[it], mapped[it]) }
-            if (bad.isEmpty()) break
+        while (lineNeedsRepair(line, mapped)) {
             if (attempts >= 2) return null
             attempts += 1
-            val repairSources = bad.map { lines[it] }
-            val repaired = requestTransliteration(client, endpoint, repairSources)
+            mapped = requestTransliteration(client, endpoint, source, line)
                 ?: return null
-            for ((offset, position) in bad.withIndex()) {
-                mapped[position] = repaired[offset]
-            }
         }
         return mapped
     }
 
     /**
-     * Call Aksharamukha once per run of lines that share a source script.
-     * Latin-only lines and scripts without a source mapping stay untouched.
-     * The reply must keep the exact line count, otherwise the batch fails.
+     * Call Aksharamukha for one lyric line. The reply must be a single
+     * non-empty line, otherwise the answer is rejected.
      */
     private fun requestTransliteration(
         client: OkHttpClient,
         endpoint: String,
-        lines: List<String>,
-    ): List<String>? {
-        val output = ArrayList<String>(lines.size)
-        var index = 0
-        while (index < lines.size) {
-            val source = sourceScriptFor(lines[index])
-            var end = index + 1
-            while (end < lines.size && sourceScriptFor(lines[end]) == source) end++
-            val run = lines.subList(index, end)
-            if (source == null) {
-                output.addAll(run)
-            } else {
-                val text = aksharamukhaRequest(client, endpoint, source, run)
-                    ?: return null
-                val converted = text.replace("\r\n", "\n").replace('\r', '\n')
-                    .split("\n")
-                if (converted.size != run.size) return null
-                for (position in run.indices) {
-                    val value = converted[position].trim()
-                    if (run[position].isNotBlank() && value.isEmpty()) return null
-                    output.add(value)
-                }
-            }
-            index = end
-        }
-        return if (output.size == lines.size) output else null
+        source: String,
+        line: String,
+    ): String? {
+        val text = aksharamukhaRequest(client, endpoint, source, line)
+            ?: return null
+        val converted = text.replace("\r\n", "\n").replace('\r', '\n')
+            .split("\n")
+        if (converted.size != 1) return null
+        val value = converted[0].trim()
+        return value.ifEmpty { null }
     }
 
     /** GET the public Aksharamukha web API with transient-failure retries. */
@@ -1056,13 +1033,13 @@ object Lyrics {
         client: OkHttpClient,
         endpoint: String,
         source: String,
-        lines: List<String>,
+        text: String,
     ): String? {
         val base = endpoint.toHttpUrlOrNull() ?: return null
         val url = base.newBuilder()
             .addQueryParameter("source", source)
             .addQueryParameter("target", AKSHARAMUKHA_TARGET)
-            .addQueryParameter("text", lines.joinToString("\n"))
+            .addQueryParameter("text", text)
             .build()
         for (attempt in 0..2) {
             try {

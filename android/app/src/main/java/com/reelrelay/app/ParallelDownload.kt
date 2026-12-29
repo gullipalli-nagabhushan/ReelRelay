@@ -159,7 +159,10 @@ object ParallelDownload {
 
 /** Keep MediaStore and FAT-formatted SD cards happy. */
 internal fun sanitizeFileName(raw: String): String {
+    // Video titles often append credits after a pipe ("Song | Movie | Label").
+    // The saved filename keeps only the title before the first pipe.
     val cleaned = raw
+        .substringBefore('|')
         .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_")
         .trim()
         .trimEnd('.')

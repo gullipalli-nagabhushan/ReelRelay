@@ -108,7 +108,11 @@ class SegmentDownloaderTest {
     @Test
     fun `file names are safe for MediaStore`() {
         assertEquals("A_B_C", sanitizeFileName("A/B\\C"))
-        assertEquals("ReelRelay", sanitizeFileName("   "))
+        assertEquals(
+            "Hangova - Video Song",
+            sanitizeFileName("Hangova - Video Song | DC | Lokesh Kanagaraj"),
+        )
+        assertEquals("ReelRelay", sanitizeFileName("   | trailing"))
         assertTrue(sanitizeFileName("x".repeat(400)).length <= 150)
     }
 

@@ -287,6 +287,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Mixed-language lyrics now romanize for saved `.lrc` files even when the
+  non-Latin stanza is a small share of the song (any line with non-Latin lyrics
+  triggers it), and each non-Latin lyric line is sent separately to
+  Aksharamukha. The description extraction prompt now only asks to keep lyrics
+  in their original language; romanization is left to Aksharamukha.
+- Saved media filenames now stop at the first `|` in the title on web and
+  Android (for example `Song | Movie | Label` saves as `Song`), and companion
+  `.lrc` and subtitle sidecars use the same shortened base name.
 - Playlist entries on web and Android now behave like independent single
   requests. Every selected entry is extracted on its own and uses its own video
   title for the filename, with its own channel, description, tags, captions,

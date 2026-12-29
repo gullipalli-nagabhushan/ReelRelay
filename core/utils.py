@@ -54,8 +54,13 @@ def compact_number(value: int | float | None) -> str:
 
 
 def sanitize_filename(name: str, max_length: int = 140) -> str:
-    """Make a value safe for Windows, macOS and Linux downloads."""
-    cleaned = _INVALID_FILENAME.sub("", str(name or ""))
+    """Make a value safe for Windows, macOS and Linux downloads.
+
+    Video titles often append credits after a pipe ("Song | Movie | Label").
+    The saved filename keeps only the title before the first pipe.
+    """
+    raw = str(name or "").split("|", 1)[0]
+    cleaned = _INVALID_FILENAME.sub("", raw)
     cleaned = re.sub(r"\s+", " ", cleaned).strip().strip(".")
     cleaned = cleaned[:max_length].rstrip(" .")
     if not cleaned:

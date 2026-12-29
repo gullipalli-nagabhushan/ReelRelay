@@ -584,7 +584,9 @@ exactly what will be written to disk rather than the upload's metadata size. The
 carousel has visible side arrows with a light button and a dark-grey chevron so
 they never disappear into the dark backdrop, and the confirmation panel lets you
 rename the file before it starts. The extension is chosen by the plan, so a
-selected format can never change underneath the name.
+selected format can never change underneath the name. When a title contains a
+pipe (`Song | Movie | Label`), the saved filename keeps only the part before the
+first `|`; companion `.lrc` and subtitle filenames follow the same base name.
 
 ### Optional AI lyrics and tags
 
@@ -602,9 +604,9 @@ requested.
   with `whisper-large-v3`. Timed Whisper segments become LRC lines, and the text
   model may add punctuation and capitalization but may not add, remove,
   translate or paraphrase words. If a formatted segment changes the recognized
-  words, the raw transcript is kept. Lyrics always stay in the song's original
-  language and script; a description's English translation or romanized block
-  is ignored, and the text model is told never to translate.
+  words, the raw transcript is kept. Lyrics stay in their original language;
+  the description prompt asks only for that, translation/romanized blocks are
+  filtered out in code, and the text model is told never to translate.
   The mono sample is written to the OS temp directory and deleted in a `finally`
   block as soon as the request finishes.
 - **Get lyrics** uses the same description-first, LRCLIB and captions lookup,
@@ -614,7 +616,8 @@ requested.
   lyrics. If transcription fails, the untimed description text is still saved.
 - **Phonetic `.lrc`** is part of the explicit **Get lyrics** option on both web
   and Android. When the resolved lyrics use a non-Latin script (Telugu, Tamil,
-  Devanagari and other Indic scripts), ReelRelay transliterates them with the
+  Devanagari and other Indic scripts), ReelRelay transliterates each non-Latin
+  lyric line separately with the
   [Aksharamukha](https://www.aksharamukha.com/) public web API (target
   `RomanColloquial`) so each line is spelled with plain English letters exactly
   as it sounds. This is transliteration, never translation: the language and
@@ -933,8 +936,9 @@ python scripts\health_check.py
   ticked. Audio or description text is sent to Groq for that request; the key
   is read from `.env`, used server-side only, and never returned to the browser.
 - **Transliteration is separate.** When non-Latin lyrics are saved as a `.lrc`,
-  only the lyric lines are sent to the public Aksharamukha web API for phonetic
-  transliteration; no Groq key or account is involved.
+  only the non-Latin lyric lines are sent one at a time to the public
+  Aksharamukha web API for phonetic transliteration; no Groq key or account is
+  involved.
 - **Dependency updates.** Dependabot watches pip and GitHub Actions; yt-dlp
   should be updated regularly because platforms change often.
 
