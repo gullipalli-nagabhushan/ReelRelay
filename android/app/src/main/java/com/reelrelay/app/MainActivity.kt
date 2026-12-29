@@ -1,6 +1,7 @@
 package com.reelrelay.app
 
 import android.Manifest
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -120,6 +121,8 @@ class MainActivity : AppCompatActivity() {
 
         binding.previewButton.setOnClickListener { submit() }
         binding.pasteButton.setOnClickListener { pasteLink() }
+        binding.copyLinkButton.setOnClickListener { copyCurrentLink() }
+        binding.shareLinkButton.setOnClickListener { shareCurrentLink() }
         binding.cancelButton.setOnClickListener { viewModel.cancelDownload() }
         binding.dockSettingsButton.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -353,6 +356,32 @@ class MainActivity : AppCompatActivity() {
                 onConfirm(typed.ifBlank { suggested })
             }
             .show()
+    }
+
+    /** The canonical link for the current preview, falling back to the field. */
+    private fun currentShareUrl(): String = shareUrlFor(
+        viewModel.state.value.info,
+        binding.urlInput.text?.toString().orEmpty(),
+    )
+
+    private fun copyCurrentLink() {
+        val url = currentShareUrl()
+        if (url.isBlank()) return
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.share_link_label), url))
+        Snackbar.make(binding.root, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+    }
+
+    private fun shareCurrentLink() {
+        val url = currentShareUrl()
+        if (url.isBlank()) return
+        val title = viewModel.state.value.info?.title.orEmpty()
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+            if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+        }
+        startActivity(Intent.createChooser(send, getString(R.string.share_link_chooser)))
     }
 
     /** Moves the image strip roughly one slide left or right. */
@@ -1118,6 +1147,10 @@ class MainActivity : AppCompatActivity() {
         const val TAB_IMAGES = 2
     }
 }
+
+/** The canonical link for a loaded preview, falling back to what was typed. */
+internal fun shareUrlFor(info: MediaSummary?, typedUrl: String): String =
+    info?.webpageUrl?.trim().orEmpty().ifBlank { typedUrl.trim() }
 
 /** Title line, with a star for the suggested row. */
 internal fun FormatChoice.displayTitle(): String = if (recommended) "★ $label" else label

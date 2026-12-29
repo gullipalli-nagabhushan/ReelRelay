@@ -263,6 +263,41 @@
                         android:paddingBottom="16dp">
 
                         <LinearLayout
+                            android:id="@+id/mediaActions"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="10dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/copyLinkButton"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:text="@string/copy_link"
+                                android:textSize="12sp"
+                                app:cornerRadius="12dp"
+                                app:icon="@drawable/ic_copy"
+                                app:iconSize="16dp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/shareLinkButton"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_marginStart="8dp"
+                                android:layout_weight="1"
+                                android:minWidth="0dp"
+                                android:text="@string/share"
+                                android:textSize="12sp"
+                                app:cornerRadius="12dp"
+                                app:icon="@drawable/ic_share"
+                                app:iconSize="16dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
                             android:id="@+id/playlistSection"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

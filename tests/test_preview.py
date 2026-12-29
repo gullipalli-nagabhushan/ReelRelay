@@ -42,6 +42,26 @@ def test_preview_page_renders_inline_player(client: TestClient) -> None:
     assert "Play before you download" in body
 
 
+def test_preview_has_copy_link_and_share_actions(client: TestClient) -> None:
+    body = client.post("/preview", data={"media_url": URL}).text
+
+    assert 'class="media-actions"' in body
+    assert body.count("js-copy-link") >= 2
+    assert body.count("js-share-link") >= 2
+    assert "Copy link" in body
+    assert ">Share</button>" in body or "Share\n" in body
+    assert "Open original" in body
+    assert f'data-url="{URL}"' in body
+
+    fallback = body.split('class="player-fallback"', 1)[1].split(
+        'class="player-fallback-actions"', 1
+    )[1]
+    assert "js-copy-link" in fallback
+    assert "js-share-link" in fallback
+    assert "Open original" in fallback
+    assert f'data-url="{URL}"' in fallback
+
+
 def test_preview_audio_tab_has_the_cover_shape_control(client: TestClient) -> None:
     body = client.post("/preview", data={"media_url": URL}).text
 
@@ -346,7 +366,10 @@ def test_api_prepare_rejects_audio_with_missing_lyrics(
     assert response.status_code == 422
     payload = response.json()
     assert payload["ok"] is False
-    assert "Untick Get lyrics" in payload["error"]
+    assert (
+        "Untick Get lyrics to download the audio without a .lrc file."
+        in payload["error"]
+    )
     assert payload["lyrics"]["available"] is False
 
 

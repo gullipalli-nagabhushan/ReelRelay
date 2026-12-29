@@ -1072,6 +1072,28 @@ a:hover {
     padding: 0.55rem 0.9rem;
 }
 
+.media-actions .btn-share {
+    color: #fff;
+    background: linear-gradient(135deg, var(--rose), #ff7043);
+    border-color: transparent;
+    box-shadow: 0 10px 24px -14px rgba(255, 59, 92, 0.9);
+}
+
+.media-actions .btn-share:hover,
+.media-actions .btn-share:focus-visible {
+    color: #fff;
+    background: linear-gradient(135deg, #ff5470, #ff855c);
+    border-color: transparent;
+    box-shadow: 0 14px 28px -14px rgba(255, 59, 92, 0.95);
+}
+
+.player-fallback-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+}
+
 .embed-collapse {
     margin-top: 1rem;
 }

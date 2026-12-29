@@ -46,19 +46,20 @@ user.
 
 | Capability | Details |
 | --- | --- |
-| Multi-platform | YouTube (videos, Shorts, Music, community posts, playlists), Instagram (reels, video posts, photo posts, carousels, IGTV), Facebook (videos, reels, watch) |
+| Multi-platform | YouTube (videos, Shorts, live, Music, community posts, playlists), Instagram (reels, video posts, photo posts, carousels, IGTV, stories), Facebook (videos, reels, watch, stories, share links) |
 | Playlists | YouTube playlists (including `watch?v=…&list=…`) list every entry with a picker, sample the first entries for the heights they really offer, and download the ticked entries one at a time with one video quality or audio profile. Each entry is extracted and tagged on its own: its own title, channel, description, tags, lyrics and filename, never the playlist title or numbering. The web page mirrors the Android app, selecting all entries by default |
 | Get lyrics | Tick **Get lyrics** on an audio row and ReelRelay verifies lyrics exist before any audio is fetched; a missing song rejects the download with a plain message instead of saving audio without its `.lrc`. Works for single videos and per entry in a playlist |
 | Up to 8K | Every real stream the source exposes, bounded by `MAX_VIDEO_HEIGHT` (4320p by default) |
-| Photo posts | Instagram and YouTube post photos and carousel entries download individually at their original resolution |
+| Photo posts | Instagram, Facebook and YouTube post photos, stories and carousel entries download individually at their original resolution |
 | Video codecs | H.264, H.265, AV1 and VP9; MP4/WebM containers; HDR and high-frame-rate detection |
 | Audio formats | Original stream, MP3 320/192, FLAC, M4A (AAC 256), WAV |
-| Metadata | Title, artist, album, composer, genre, year and track, editable before download |
+| Metadata | Title, artist, album artist, album, composer, genre, year, track/disc, copyright, publisher and ISRC, editable before download |
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
 | Lyrics | Description block, title/artist/duration-matched LRCLIB or the video's own YouTube captions, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and saved as a `.lrc` sidecar beside audio downloads via **Get lyrics**. Non-Latin lyrics are transliterated phonetically into English letters by the public Aksharamukha web API (never translated, no Groq key needed); embedded tags keep the original script |
 | Subtitles | Manual and auto-generated YouTube captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads. No AI is used, and the video tab says when no subtitles exist |
 | Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone. Romanization never uses Groq |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
+| Copy and share | The web preview header has **Copy link** and **Share** buttons beside **Open original** (native share sheet when available, clipboard fallback); the Android preview card has **Copy link** with clipboard confirmation and **Share** through the system share sheet |
 | Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and a user-chosen save folder (MediaStore by default) |
 | Android status dock | An always-visible bottom panel shows download progress and a short, fixed guidance line that follows the current state; a finished save pops in a green check with a subtle haptic. No network or AI call is involved |
 | Honest status lights | The home dot is green only after yt-dlp and ffmpeg really start. The Groq dot is green only after a lightweight models request proves the saved key can make requests, with separate states for a rejected key, a busy service and no connection |
@@ -68,7 +69,7 @@ user.
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
 | One-click start | Windows launcher and desktop-shortcut creator with automatic dependency setup; closing its console stops the server |
-| Offline tests | 346 tests with synthetic yt-dlp payloads and a fake HTTP origin |
+| Offline tests | 403 pytest tests plus 162 Android JVM unit tests, with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
 
@@ -676,8 +677,14 @@ plain `USLT` field, adds a timed `SYLT` frame and stores the LRC text in
   `PARALLEL_DOWNLOADS=false`.
   `PARALLEL_MAX_CONNECTIONS` caps the whole process, and the proxy shuts down
   with the stream. Nothing touches the disk.
-- yt-dlp extraction runs in Starlette's threadpool so the event loop stays
-  responsive.
+- Every blocking step - yt-dlp extraction, playlist listing and sampling, plan
+  building, stream preparation, lyrics and AI lookups, tag enrichment,
+  romanization and caption fetch/conversion - runs in Starlette's threadpool
+  (`run_in_threadpool`), so async routes never block the event loop. The
+  preview page awaits its lyrics, tags, prepare and progress requests
+  asynchronously; Android runs lyrics lookup, downloads, image fetches,
+  MediaStore publishing and Groq calls on `Dispatchers.IO` / `viewModelScope`
+  with no `runBlocking`.
 - Metadata is cached in a small thread-safe LRU-style cache with a TTL.
 - Progress is in memory only and per process. Run **one** worker: multiple
   Uvicorn workers would split the cache, progress registry and semaphore.
@@ -691,7 +698,12 @@ extraction, merging and audio conversion all run on the phone.
 
 - Paste a link or share one from the YouTube, Instagram or Facebook app.
 - The app shows the thumbnail, title, duration and an inline ExoPlayer preview
-  of the smallest progressive stream.
+  of the smallest progressive stream, with **Copy link** and **Share** buttons
+  for the loaded post above the download tabs. **Copy link** copies the
+  canonical page URL and confirms with a short snackbar; **Share** opens
+  Android's share sheet.
+- Instagram and Facebook story links and Facebook `/share/` links are
+  recognised alongside posts, reels, IGTV and watch links.
 - The download panel mirrors the desktop page with three tabs — **Video**,
   **Audio** and **Images** — and a download button on every row. The tabs show
   their option counts, empty tabs are disabled, and the row you saved changes to
@@ -848,11 +860,18 @@ The tests are completely offline:
 - a fake HTTP origin for relay and range-resume tests;
 - monkeypatched ffmpeg availability, so no local binary is required.
 
-Coverage areas include URL validation and platform detection, playlist
-recognition, listing, picker rules and route guards, metadata derivation,
-format discovery, progressive-only media, download planning, tag handling, the
-ID3 writer, lyrics resolution and Aksharamukha transliteration (with the API
-mocked), progress snapshots, and `RelayStream` resume logic.
+Coverage areas include URL validation and platform detection, a per-platform
+format matrix (YouTube watch/Shorts/live/community post, Instagram
+post/reel/story/IGTV, Facebook watch/reel/story/share), playlist recognition,
+listing, picker rules and route guards, metadata derivation, format discovery,
+progressive-only media, download planning, pipe-stripped filenames and matching
+sidecar stems, short-video lyrics and caption/subtitle sidecars, Fill Tags
+overrides and AI-enriched metadata, the ID3 writer, lyrics resolution and
+Aksharamukha transliteration (with the API mocked), async route threadpool
+boundaries, progress snapshots, and `RelayStream` resume logic. Android JVM
+unit tests cover format catalogues, tags, captions, lyrics, filename and
+sidecar naming, platform/share helpers, cookie login and coroutine IO
+boundaries.
 
 CI runs the same suite on Ubuntu and Windows with Python 3.11 through 3.15,
 byte-compiles `main.py` and `core/`, and validates the PowerShell launchers on

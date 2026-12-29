@@ -31,14 +31,28 @@ def ffmpeg_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
         ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube"),
         ("https://www.youtube.com/playlist?list=PL123", "youtube"),
         ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123", "youtube"),
+        ("https://www.youtube.com/shorts/dQw4w9WgXcQ", "youtube"),
+        ("https://www.youtube.com/live/dQw4w9WgXcQ", "youtube"),
+        (
+            "https://www.youtube.com/post/UgkxW21ZwTK2dcyqloP11ljVXGBCLnHW4I5g",
+            "youtube",
+        ),
         ("https://www.facebook.com/watch/playlist/123", "facebook"),
         ("https://youtu.be/dQw4w9WgXcQ", "youtube"),
         ("https://www.instagram.com/reel/CxYz123/?igsh=abc", "instagram"),
         ("https://instagram.com/p/CxYz123/", "instagram"),
         ("https://www.instagram.com/reels/CxYz123/", "instagram"),
+        ("https://www.instagram.com/stories/creator/1234567890/", "instagram"),
+        (
+            "https://www.instagram.com/stories/creator/1234567890/?igsh=tracking",
+            "instagram",
+        ),
+        ("https://www.instagram.com/tv/CxYz123/", "instagram"),
         ("https://www.facebook.com/watch/?v=123456", "facebook"),
         ("https://www.facebook.com/reel/123456", "facebook"),
         ("https://www.facebook.com/someone/videos/123456", "facebook"),
+        ("https://www.facebook.com/stories/1234567890/", "facebook"),
+        ("https://www.facebook.com/share/r/abcDEF/", "facebook"),
         ("https://fb.watch/abcDEF/", "facebook"),
     ],
 )
@@ -75,6 +89,20 @@ def test_instagram_source_drops_tracking_parameters() -> None:
 def test_facebook_watch_keeps_media_id() -> None:
     source = resolve_source("https://www.facebook.com/watch/?v=123456&fbclid=tracking")
     assert source.url == "https://www.facebook.com/watch/?v=123456"
+
+
+def test_story_links_drop_tracking_and_keep_their_path() -> None:
+    instagram = resolve_source(
+        "https://www.instagram.com/stories/creator/1234567890/?igsh=tracking"
+    )
+    assert instagram.platform == "instagram"
+    assert instagram.url == "https://www.instagram.com/stories/creator/1234567890/"
+
+    facebook = resolve_source(
+        "https://www.facebook.com/stories/1234567890/?fbclid=tracking"
+    )
+    assert facebook.platform == "facebook"
+    assert facebook.url == "https://www.facebook.com/stories/1234567890/"
 
 
 def test_vertical_video_uses_display_height(progressive_info: dict, ffmpeg_enabled: None) -> None:

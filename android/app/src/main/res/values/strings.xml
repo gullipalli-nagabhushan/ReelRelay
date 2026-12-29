@@ -124,4 +124,9 @@
     <string name="login_saved">Login saved.</string>
     <string name="login_no_cookies">Sign in first, then save.</string>
     <string name="back">Back</string>
+    <string name="copy_link">Copy link</string>
+    <string name="share">Share</string>
+    <string name="link_copied">Link copied to clipboard.</string>
+    <string name="share_link_chooser">Share link</string>
+    <string name="share_link_label">ReelRelay link</string>
 </resources>

@@ -9,6 +9,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Copy link** and **Share** actions on the web preview header (beside **Open
+  original**, including the fallback player) and on the Android preview card.
+  The web uses the native share sheet when the browser supports it and falls
+  back to copying the canonical link; clipboard copying also falls back to the
+  legacy selection copy when the Clipboard API is unavailable or blocked. The
+  temporary textarea is always removed. Android copies the canonical page URL
+  via the clipboard with a snackbar confirmation, or opens the system share
+  chooser with the media title as the subject.
 - Web YouTube playlists at parity with Android. A playlist link (including
   `watch?v=…&list=…`) renders a picker that lists every entry with a checkbox, a
   **Select all** switch (on by default on the web, mirroring the Android
@@ -287,6 +295,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Web routes and preview requests are now asynchronous end to end. Every
+  blocking extraction, playlist, planning, stream-preparation, lyrics, AI,
+  caption or romanization step runs in Starlette's threadpool, and the preview
+  page awaits its lyrics, tags, prepare and progress fetches instead of using
+  synchronous requests. Android keeps lyrics lookup, downloads, image fetches,
+  MediaStore publishing and Groq calls on `Dispatchers.IO` /
+  `viewModelScope`, with no `runBlocking` in the app sources.
+- Offline QA coverage now includes a full platform/format matrix, short-video
+  lyrics and subtitle sidecars, Fill Tags overrides and AI metadata, filename
+  pipe truncation with matching sidecars, async web/Android boundaries, and
+  Android platform, filename and share-helper tests.
 - Mixed-language lyrics now romanize for saved `.lrc` files even when the
   non-Latin stanza is a small share of the song (any line with non-Latin lyrics
   triggers it), and each non-Latin lyric line is sent separately to
@@ -370,6 +389,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Metadata overrides and AI **Fill Tags** now keep album artist and date
+  consistent: an edited artist also becomes the album artist unless an
+  explicit `album_artist` is supplied, and an AI-filled year fills the `date`
+  tag used by MP3/FLAC/M4A writers.
 - Android no longer shows a YouTube watch or Short link as an image-only post
   when extraction returns only storyboard/DRM entries or no playable formats.
   Such a payload stays a video page, reports a clear "no downloadable formats"

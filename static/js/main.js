@@ -254,10 +254,29 @@
 
     async function copyText(text) {
         try {
-            await navigator.clipboard.writeText(text);
-            return true;
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch (error) {
+            /* Fall through to the legacy selection copy below. */
+        }
+        let area = null;
+        try {
+            area = document.createElement('textarea');
+            area.value = String(text || '');
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.top = '-1000px';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.focus();
+            area.select();
+            return document.execCommand('copy');
         } catch (error) {
             return false;
+        } finally {
+            if (area && area.parentNode) area.parentNode.removeChild(area);
         }
     }
 

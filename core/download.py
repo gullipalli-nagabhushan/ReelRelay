@@ -350,6 +350,14 @@ def _normalise_tags(info: dict[str, Any], overrides: dict[str, str] | None) -> d
         value = (overrides or {}).get(key)
         if value is not None and str(value).strip():
             defaults[key] = clean_text(str(value), 200)
+    album_artist_override = clean_text(
+        str((overrides or {}).get("album_artist") or ""), 200
+    )
+    if album_artist_override:
+        defaults["album_artist"] = album_artist_override
+    elif clean_text(str((overrides or {}).get("artist") or ""), 200):
+        # An edited artist is also the album artist unless one was supplied.
+        defaults["album_artist"] = defaults["artist"]
     if "album_artist" in defaults and not defaults["album_artist"]:
         defaults["album_artist"] = defaults["artist"]
     # Keep the full release date unless the user actually changed the year.
@@ -785,6 +793,10 @@ def plan_audio(
         # returned value is why this option exists.
         for field, value in suggestions.items():
             tags[field] = value
+        if suggestions.get("artist"):
+            tags["album_artist"] = suggestions.get("album_artist") or suggestions["artist"]
+        if suggestions.get("year") and not suggestions.get("date"):
+            tags["date"] = suggestions["year"]
         if suggestions:
             base = _base_name(info, tags)
 

@@ -90,6 +90,40 @@ def test_main_js_exports_playlist_detection() -> None:
     assert "if (isPlaylistUrl(value)) return 'playlist';" in source
 
 
+def test_main_js_exports_copy_with_a_legacy_clipboard_fallback() -> None:
+    source = (main.BASE_DIR / "static" / "js" / "main.js").read_text(encoding="utf-8")
+
+    assert "async function copyText" in source
+    assert "navigator.clipboard" in source
+    assert "window.isSecureContext" in source
+    assert "document.execCommand('copy')" in source
+    # The temporary textarea must be removed even when execCommand throws.
+    assert "let area = null;" in source
+    assert "finally {" in source
+    assert "removeChild(area)" in source
+    assert "copyText" in source.split("window.ReelRelay = {", 1)[1]
+
+
+def test_preview_share_actions_fall_back_cleanly() -> None:
+    template = (main.BASE_DIR / "templates" / "preview.html").read_text(encoding="utf-8")
+
+    assert 'class="media-actions"' in template
+    assert 'class="player-fallback-actions"' in template
+    assert "js-copy-link" in template
+    assert "js-share-link" in template
+    assert "navigator.share" in template
+    assert "AbortError" in template
+    assert "window.ReelRelay.copyText(url)" in template
+    assert "Link copied to clipboard." in template
+    assert "Link copied - paste it in any app to share." in template
+    assert "Sharing is not available in this browser." in template
+    # The player fallback offers the same copy/share/open actions as the header.
+    fallback = template.split('class="player-fallback-actions"', 1)[1]
+    fallback = fallback.split("</div>", 1)[0]
+    for marker in ("js-copy-link", "js-share-link", "Open original"):
+        assert marker in fallback
+
+
 def test_preview_script_contains_playlist_batch_rules() -> None:
     template = (main.BASE_DIR / "templates" / "preview.html").read_text(encoding="utf-8")
 

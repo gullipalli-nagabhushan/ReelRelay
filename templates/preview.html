@@ -77,8 +77,19 @@
                 {% endif %}
             </div>
 
+            {% set share_url = media.webpage_url or media.input_url %}
             <div class="media-actions">
-                <a class="btn btn-soft" href="{{ media.webpage_url }}" target="_blank" rel="noopener noreferrer">
+                <button type="button" class="btn btn-soft js-copy-link"
+                        data-url="{{ share_url }}"
+                        data-label="{{ media.song_title if media.is_music else media.title }}">
+                    <i class="bi bi-link-45deg"></i> Copy link
+                </button>
+                <button type="button" class="btn btn-share js-share-link"
+                        data-url="{{ share_url }}"
+                        data-title="{{ media.song_title if media.is_music else media.title }}">
+                    <i class="bi bi-share"></i> Share
+                </button>
+                <a class="btn btn-soft" href="{{ share_url }}" target="_blank" rel="noopener noreferrer">
                     <i class="bi bi-box-arrow-up-right"></i> Open original
                 </a>
             </div>
@@ -112,9 +123,20 @@
             <div class="player-fallback" id="previewFallback" hidden>
                 <i class="bi bi-exclamation-triangle"></i>
                 <p>Inline playback is not available for this link right now.</p>
-                <a class="btn btn-soft" href="{{ media.webpage_url }}" target="_blank" rel="noopener noreferrer">
-                    <i class="bi bi-box-arrow-up-right"></i> Open original
-                </a>
+                <div class="player-fallback-actions">
+                    <button type="button" class="btn btn-soft js-copy-link"
+                            data-url="{{ media.webpage_url or media.input_url }}">
+                        <i class="bi bi-link-45deg"></i> Copy link
+                    </button>
+                    <button type="button" class="btn btn-share js-share-link"
+                            data-url="{{ media.webpage_url or media.input_url }}"
+                            data-title="{{ media.song_title if media.is_music else media.title }}">
+                        <i class="bi bi-share"></i> Share
+                    </button>
+                    <a class="btn btn-soft" href="{{ media.webpage_url or media.input_url }}" target="_blank" rel="noopener noreferrer">
+                        <i class="bi bi-box-arrow-up-right"></i> Open original
+                    </a>
+                </div>
             </div>
         </div>
     </section>
@@ -2437,6 +2459,43 @@
         });
         if (saveSubtitlesToggle) saveSubtitlesToggle.addEventListener('change', syncSubtitleExtras);
         syncExtrasForTab();
+
+        document.querySelectorAll('.js-copy-link').forEach((button) => {
+            button.addEventListener('click', async () => {
+                const url = button.dataset.url || videoUrl;
+                if (!url) return;
+                const copied = await window.ReelRelay.copyText(url);
+                window.ReelRelay.toast(
+                    copied ? 'Link copied to clipboard.' : 'Could not copy the link automatically.',
+                    copied ? 'success' : 'warning',
+                    3500
+                );
+            });
+        });
+
+        document.querySelectorAll('.js-share-link').forEach((button) => {
+            button.addEventListener('click', async () => {
+                const url = button.dataset.url || videoUrl;
+                const title = button.dataset.title || '';
+                if (!url) return;
+                if (navigator.share) {
+                    try {
+                        await navigator.share({ title, url });
+                        return;
+                    } catch (error) {
+                        if (error && error.name === 'AbortError') return;
+                    }
+                }
+                const copied = await window.ReelRelay.copyText(url);
+                window.ReelRelay.toast(
+                    copied
+                        ? 'Link copied - paste it in any app to share.'
+                        : 'Sharing is not available in this browser.',
+                    copied ? 'success' : 'warning',
+                    4000
+                );
+            });
+        });
 
         if (player) {
             player.addEventListener('error', () => {
