@@ -719,10 +719,10 @@ extraction, merging and audio conversion all run on the phone.
   **Refresh**. A user-exported `cookies.txt` import works too. Failures caused by
   login requirements, rate limits or region locks are explained in plain
   language instead of a raw yt-dlp traceback. The sign-in page has a compact
-  top row with a back arrow, the platform name and **Close**, plus a small
-  **Save** button at the top right. Tapping **Save** keeps the page open, writes
-  the cookies and changes the button to **Saved**; closing the page returns to
-  Settings with the refreshed session. Public YouTube watch links are never
+  top row with a back arrow, the platform name and a small **Save** button at
+  the top right. Tapping **Save** keeps the page open, writes the cookies and
+  changes the button to **Saved**; closing the page with the back arrow returns
+  to Settings with the refreshed session. Public YouTube watch links are never
   turned into an image-only post when a signed-in cookie jar yields only
   storyboard formats: extraction retries cookie-less with the visionOS client
   and reports a clear "no downloadable formats" message if the video still has

@@ -123,6 +123,5 @@
     <string name="login_saved_button">Saved</string>
     <string name="login_saved">Login saved.</string>
     <string name="login_no_cookies">Sign in first, then save.</string>
-    <string name="login_close">Close</string>
     <string name="back">Back</string>
 </resources>

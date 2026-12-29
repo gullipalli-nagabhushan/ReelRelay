@@ -295,10 +295,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   prompt, and on web the confirmation dialog hides the shared filename field
   and tag grid and explains that each video keeps its own metadata.
 - Android cookie sign-in was compacted into a single top row with a back arrow,
-  platform name, **Close** and a small top-right **Save** button. **Save**
-  persists the captured cookies without leaving the page and changes the button
-  to **Saved**; closing the page returns the saved result to Settings. The
-  bottom help/Save panel was removed.
+  platform name and a small top-right **Save** button. **Save** persists the
+  captured cookies without leaving the page and changes the button to
+  **Saved**; the back arrow closes the page and returns the saved result to
+  Settings. The bottom help/Save panel and duplicate **Close** button were
+  removed.
 - The home-page link field now recognises what was pasted. Its prefix icon
   switches to the YouTube, Instagram or Facebook mark, the **Paste** button
   becomes **Clear** while a link is present (and returns to **Paste** when the

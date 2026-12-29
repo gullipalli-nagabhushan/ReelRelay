@@ -76,7 +76,6 @@ class LoginActivity : AppCompatActivity() {
         }
 
         binding.backLogin.setOnClickListener { finish() }
-        binding.closeLogin.setOnClickListener { finish() }
         binding.saveCookies.setOnClickListener { saveCookies() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
