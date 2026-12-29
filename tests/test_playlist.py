@@ -345,6 +345,14 @@ def test_playlist_preview_renders_picker_with_every_entry_selected(
     assert 'id="playlistVideoRules"' in body
     assert 'id="playlistAudioRules"' in body
     assert "Get lyrics as" in body
+    # Playlist entries keep their own tags, so the shared tag grid is hidden
+    # and the confirmation dialog explains per-video naming instead of showing
+    # one playlist-level file name field.
+    assert 'class="tag-grid" hidden' in body
+    assert "Each video keeps its own tags" in body
+    assert 'id="confirmFilenameWrap"' in body
+    assert 'id="confirmPlaylistNaming" hidden' in body
+    assert "Each video downloads with its own title, tags and lyrics." in body
 
 
 def test_playlist_preview_probes_at_most_the_first_three_entries(
@@ -538,6 +546,95 @@ def test_playlist_rules_become_one_download_plan(
     # Playlist video rules never request lyrics sidecars, matching Android
     # extras (lyrics belong to audio rows only).
     assert plan.lyrics_sidecar is False
+
+
+def test_playlist_rule_without_overrides_uses_entry_metadata(
+    ffmpeg_enabled: None,
+) -> None:
+    info = {
+        **YT_PAYLOAD,
+        "id": "abc",
+        "_platform": "youtube",
+        "title": "Entry song title",
+        "uploader": "Entry channel",
+        "channel": "Entry channel",
+        "webpage_url": "https://www.youtube.com/watch?v=abc",
+        "description": (
+            "Lyrics:\n"
+            "[Verse 1]\n"
+            "First line of this entry\n"
+            "Second line of this entry\n"
+            "Third line of this entry\n"
+        ),
+    }
+
+    plan = plan_playlist_rule(
+        info,
+        format_selector="ba/b",
+        extract_audio_format="mp3",
+        extract_audio_bitrate=320,
+        lyrics_sidecar=True,
+    )
+
+    assert plan.kind == "audio"
+    assert plan.tags["title"] == "Entry song title"
+    assert plan.tags["artist"] == "Entry channel"
+    assert plan.tags["album_artist"] == "Entry channel"
+    assert plan.tags["comment"] == "Source: https://www.youtube.com/watch?v=abc"
+    assert "Entry song title" in plan.filename
+    assert "Road trip" not in plan.filename
+    assert plan.lyrics_sidecar is True
+    assert "First line of this entry" in plan.lrc_text
+
+
+def test_api_prepare_playlist_entry_uses_own_metadata(
+    ffmpeg_enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    info = {
+        **YT_PAYLOAD,
+        "id": "dQw4w9WgXcQ",
+        "_platform": "youtube",
+        "title": "Entry song title",
+        "uploader": "Entry channel",
+        "channel": "Entry channel",
+        "webpage_url": entry_url,
+        "description": (
+            "Lyrics:\n"
+            "[Verse 1]\n"
+            "First line of this entry\n"
+            "Second line of this entry\n"
+            "Third line of this entry\n"
+        ),
+    }
+    monkeypatch.setattr(main, "get_info", lambda url: info)
+
+    with TestClient(main.app) as client:
+        response = client.get(
+            "/api/prepare",
+            params={
+                "url": entry_url,
+                "kind": "audio",
+                "format_selector": "ba/b",
+                "extract_audio_format": "mp3",
+                "extract_audio_bitrate": "320",
+                "lyrics_sidecar": "1",
+            },
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert "Entry song title" in payload["plan"]["filename"]
+    assert payload["plan"]["lyrics_sidecar"] is True
+    query = parse_qs(urlparse(payload["download_url"]).query)
+    assert "title" not in query
+    assert "artist" not in query
+    assert "filename" not in query
+    lrc_query = parse_qs(urlparse(payload["lrc_url"]).query)
+    assert "title" not in lrc_query
+    assert "artist" not in lrc_query
 
 
 def test_playlist_rule_audio_with_lyrics_sidecar_uses_description(

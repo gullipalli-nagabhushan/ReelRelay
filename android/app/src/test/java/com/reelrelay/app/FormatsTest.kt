@@ -466,6 +466,69 @@ class FormatsTest {
     }
 
     @Test
+    fun `youtube video with only storyboard formats is not an image post`() {
+        val summary = summary(
+            """
+                {
+                  "id": "abc123",
+                  "title": "Only storyboards",
+                  "webpage_url": "https://youtu.be/abc123?si=test",
+                  "extractor": "youtube",
+                  "thumbnail": "https://i.ytimg.com/vi/abc123/maxresdefault.jpg",
+                  "formats": [
+                    {"format_id": "sb0", "ext": "mhtml", "format_note": "storyboard",
+                     "url": "https://i.ytimg.com/sb/abc123/storyboard3_L0/M0.jpg"}
+                  ]
+                }
+            """.trimIndent(),
+        )
+
+        assertFalse(summary.isImagePost)
+        assertTrue(summary.choices.isEmpty())
+        assertTrue(summary.images.isEmpty())
+        assertFalse(
+            parseMediaInfo(
+                """
+                    {"webpage_url": "https://youtu.be/abc123", "extractor": "youtube",
+                     "formats": [{"format_note": "storyboard", "url": "https://i.ytimg.com/sb.jpg"}]}
+                """.trimIndent(),
+            )!!.hasDownloadableFormats(),
+        )
+    }
+
+    @Test
+    fun `youtube video with real formats still exposes its cover image`() {
+        val summary = summary(
+            """
+                {
+                  "id": "abc123",
+                  "title": "Cover",
+                  "webpage_url": "https://youtu.be/abc123",
+                  "extractor": "youtube",
+                  "thumbnail": "https://i.ytimg.com/vi/abc123/hqdefault.webp",
+                  "formats": [
+                    {"format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a",
+                     "width": 640, "height": 360, "tbr": 700, "url": "https://m/18.mp4"}
+                  ]
+                }
+            """.trimIndent(),
+        )
+
+        assertFalse(summary.isImagePost)
+        assertTrue(summary.choices.isNotEmpty())
+        assertEquals(listOf("Cover image"), summary.images.map { it.label })
+        assertTrue(
+            parseMediaInfo(
+                """
+                    {"webpage_url": "https://youtu.be/abc123", "extractor": "youtube",
+                     "formats": [{"format_id": "18", "ext": "mp4", "vcodec": "avc1",
+                      "acodec": "mp4a", "url": "https://m/18.mp4"}]}
+                """.trimIndent(),
+            )!!.hasDownloadableFormats(),
+        )
+    }
+
+    @Test
     fun `max height hides larger rows but keeps audio`() {
         val json = """
             {

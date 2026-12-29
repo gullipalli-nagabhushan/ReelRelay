@@ -119,8 +119,8 @@
     <string name="login_title_instagram">Instagram</string>
     <string name="login_title_facebook">Facebook</string>
     <string name="login_title_youtube">YouTube</string>
-    <string name="login_help">Sign in, then save. Cookies stay on this device.</string>
-    <string name="login_save">Save login</string>
+    <string name="login_save">Save</string>
+    <string name="login_saved_button">Saved</string>
     <string name="login_saved">Login saved.</string>
     <string name="login_no_cookies">Sign in first, then save.</string>
     <string name="login_close">Close</string>

@@ -287,6 +287,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- Playlist entries on web and Android now behave like independent single
+  requests. Every selected entry is extracted on its own and uses its own video
+  title for the filename, with its own channel, description, tags, captions,
+  lyrics and cover art; the playlist title, channel and numbering are no longer
+  applied to files or tags. On Android the playlist batch skips the filename
+  prompt, and on web the confirmation dialog hides the shared filename field
+  and tag grid and explains that each video keeps its own metadata.
+- Android cookie sign-in was compacted into a single top row with a back arrow,
+  platform name, **Close** and a small top-right **Save** button. **Save**
+  persists the captured cookies without leaving the page and changes the button
+  to **Saved**; closing the page returns the saved result to Settings. The
+  bottom help/Save panel was removed.
 - The home-page link field now recognises what was pasted. Its prefix icon
   switches to the YouTube, Instagram or Facebook mark, the **Paste** button
   becomes **Clear** while a link is present (and returns to **Paste** when the
@@ -349,6 +361,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Android no longer shows a YouTube watch or Short link as an image-only post
+  when extraction returns only storyboard/DRM entries or no playable formats.
+  Such a payload stays a video page, reports a clear "no downloadable formats"
+  message, and extraction/download retry public YouTube links cookie-less with
+  the visionOS player client when a signed-in cookie jar yields only
+  storyboards. YouTube community post image catalogues still open in **Images**.
 - The link field no longer shows Bootstrap's green/red validation checkmark on
   top of the Paste/Clear button; the border colour still reports the state.
 - The offline test suite no longer assumes ffmpeg is installed. The Facebook

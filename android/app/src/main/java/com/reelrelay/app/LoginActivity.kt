@@ -23,13 +23,16 @@ import java.util.Locale
  * In-app browser for Instagram, Facebook and YouTube sign-in.
  *
  * WebView cookies are captured after the user taps Save, converted to the
- * Netscape jar yt-dlp expects and stored in app-private storage. No password is
+ * Netscape jar yt-dlp expects and stored in app-private storage. Saving keeps
+ * the page open and only switches the button to "Saved"; closing the page then
+ * returns RESULT_OK so Settings can refresh its session status. No password is
  * ever read by the app; only the resulting session cookies leave the WebView.
  */
 class LoginActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityLoginBinding
     private lateinit var platform: String
+    private var saved = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,6 +75,7 @@ class LoginActivity : AppCompatActivity() {
             loadUrl(start)
         }
 
+        binding.backLogin.setOnClickListener { finish() }
         binding.closeLogin.setOnClickListener { finish() }
         binding.saveCookies.setOnClickListener { saveCookies() }
 
@@ -88,6 +92,7 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun saveCookies() {
+        if (saved) return
         val manager = CookieManager.getInstance()
         manager.flush()
         val captured = LinkedHashMap<String, SessionCookie>()
@@ -118,15 +123,15 @@ class LoginActivity : AppCompatActivity() {
                     CookieStore.saveCookies(this@LoginActivity, platform, captured.values)
                 }.getOrDefault(0)
             }
-            binding.saveCookies.isEnabled = true
             if (saved <= 0) {
+                binding.saveCookies.isEnabled = true
                 Toast.makeText(this@LoginActivity, R.string.login_no_cookies, Toast.LENGTH_LONG)
                     .show()
                 return@launch
             }
-            Toast.makeText(this@LoginActivity, R.string.login_saved, Toast.LENGTH_LONG).show()
+            this@LoginActivity.saved = true
+            binding.saveCookies.text = getString(R.string.login_saved_button)
             setResult(RESULT_OK)
-            finish()
         }
     }
 

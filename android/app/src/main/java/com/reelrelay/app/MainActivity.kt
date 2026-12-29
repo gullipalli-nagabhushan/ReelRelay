@@ -271,6 +271,19 @@ class MainActivity : AppCompatActivity() {
             ).show()
             return
         }
+        if (state.playlist != null) {
+            // Playlist files are never renamed through one shared dialog:
+            // each entry is saved under its own video title.
+            pendingFileName = null
+            if (needsLegacyPermission()) {
+                pendingChoice = choice
+                pendingImage = null
+                storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                viewModel.startDownload(choice, null)
+            }
+            return
+        }
         promptFileName(defaultFileName()) { name ->
             pendingFileName = name
             if (needsLegacyPermission()) {

@@ -434,6 +434,19 @@ private fun isUsable(format: MediaFormat): Boolean {
     return !format.url.isNullOrBlank() || !format.manifestUrl.isNullOrBlank()
 }
 
+/**
+ * True when the payload exposes at least one real audio or video stream.
+ *
+ * YouTube storyboards and DRM-only entries are not downloadable media, so an
+ * extraction that returns only those needs another player client.
+ */
+internal fun MediaInfo.hasDownloadableFormats(): Boolean =
+    allEntries.any { entry ->
+        entry.formats.any { format ->
+            isUsable(format) && (!isMissing(format.vcodec) || !isMissing(format.acodec))
+        }
+    }
+
 private fun isHdr(format: MediaFormat): Boolean {
     val text = listOfNotNull(format.formatNote, format.format)
         .joinToString(" ")
@@ -619,7 +632,12 @@ fun buildSummary(info: MediaInfo, maxHeight: Int = 4320): MediaSummary {
 
     val videoChoices = buildVideoChoices(effective, formats, usableVideo, duration)
     val audioChoices = buildAudioChoices(effective, formats, audioOnly, progressive, duration)
-    val images = buildImageChoices(info)
+    val hasMediaChoices = videoChoices.isNotEmpty() || audioChoices.isNotEmpty()
+    val youtubeVideo = platformOf(info) == "youtube" && !isYouTubePost(info)
+    val allImages = buildImageChoices(info)
+    // A YouTube watch/short link whose extraction yielded no playable stream
+    // must not silently turn into an Images-only page showing its thumbnail.
+    val images = if (youtubeVideo && !hasMediaChoices) emptyList() else allImages
 
     val recommendedIndex = videoChoices.indexOfFirst { it.recommended }
     val orderedVideo = if (recommendedIndex > 0) {
@@ -638,7 +656,7 @@ fun buildSummary(info: MediaInfo, maxHeight: Int = 4320): MediaSummary {
         )
     }
 
-    val isImagePost = formats.isEmpty() && images.isNotEmpty()
+    val isImagePost = !youtubeVideo && formats.isEmpty() && images.isNotEmpty()
     val metaBits = buildList {
         val durationText = durationLabel(duration)
         if (durationText.isNotEmpty()) add(durationText)
@@ -726,6 +744,13 @@ private fun primaryInfo(info: MediaInfo): MediaInfo {
         captions = primary.captions.ifEmpty { info.captions },
         metadata = if (primary.metadata.isNotEmpty()) primary.metadata else info.metadata,
     )
+}
+
+/** True for a YouTube community post (`youtube.com/post/…`) image catalogue. */
+private fun isYouTubePost(info: MediaInfo): Boolean {
+    if (info.platform() != "youtube") return false
+    val url = info.webpageUrl.orEmpty().substringBefore('?').lowercase(Locale.US)
+    return url.contains("/post/")
 }
 
 /** yt-dlp labels every Instagram post "Video by …", including photo posts. */

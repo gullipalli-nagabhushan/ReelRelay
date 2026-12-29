@@ -57,6 +57,13 @@ data class MainUiState(
 /** Get lyrics was ticked but the audio has no usable lyrics to save. */
 private class LyricsUnavailableException(message: String) : Exception(message)
 
+/** Per-entry metadata built from that entry's own extraction, like a single request. */
+private data class PreparedPlaylistEntry(
+    val title: String,
+    val meta: AudioMeta,
+    val extras: DownloadExtras,
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as ReelRelayApp
@@ -415,20 +422,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val customName = fileName?.takeIf { it.isNotBlank() }
                 if (playlist != null) {
-                    // An untouched dialog is just the playlist title; keep each
-                    // entry's own title in that case.
-                    val playlistName = customName?.takeIf {
-                        it != sanitizeFileName(info.title) && it != info.title
-                    }
                     downloadPlaylist(
-                        playlist,
                         entries.orEmpty(),
                         choice,
                         processId,
                         settings,
                         key,
-                        playlistName,
-                        extrasFor(snapshot, info, choice),
+                        snapshot,
                     )
                 } else {
                     downloadSingle(
@@ -665,8 +665,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Replace video-derived tags with song facts from the description when the
      * AI tag switch is on. A failure keeps the original tags.
      */
-    private suspend fun withAiTags(meta: AudioMeta): AudioMeta {
-        if (!_state.value.fillTagsAi) return meta
+    private suspend fun withAiTags(
+        meta: AudioMeta,
+        enabled: Boolean = _state.value.fillTagsAi,
+    ): AudioMeta {
+        if (!enabled) return meta
         val key = runCatching { SettingsStore.groqKey(app) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
@@ -825,40 +828,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun playlistAudioMeta(
+    /**
+     * Extracts one playlist entry on its own and builds the same summary,
+     * AudioMeta and DownloadExtras a single-video download would use: its own
+     * title, channel, description, duration, tags, captions and headers.
+     */
+    private suspend fun preparePlaylistEntry(
         entry: PlaylistEntry,
-        listing: PlaylistListing,
-        coverShape: String,
-    ): AudioMeta = AudioMeta(
-        title = entry.title,
-        artist = listing.uploader,
-        uploader = listing.uploader,
-        sourceUrl = entry.url,
-        coverCandidates = entry.coverCandidates,
-        coverShape = coverShape,
-    )
+        choice: FormatChoice,
+        processId: String,
+        settings: DownloadSettings,
+        state: MainUiState,
+    ): PreparedPlaylistEntry {
+        val info = repository.extractInfo(
+            entry.url,
+            cookiesPath(entry.url),
+            processId,
+        )
+        val summary = buildSummary(info, settings.maxHeight)
+        val meta = withAiTags(summary.audioMeta(state.coverShape), state.fillTagsAi)
+        return PreparedPlaylistEntry(
+            title = summary.title.ifBlank { meta.title },
+            meta = meta,
+            extras = extrasFor(state, summary, choice),
+        )
+    }
 
     /**
      * Downloads each playlist entry in order with the same quality rule, so a
-     * phone never runs several ffmpeg muxes at once. A failing entry is
-     * reported and skipped instead of aborting the whole playlist.
+     * phone never runs several ffmpeg muxes at once. Every entry is extracted
+     * and tagged individually, and its file is named from that entry's own
+     * title. A failing entry is reported and skipped instead of aborting the
+     * whole playlist.
      */
     private suspend fun downloadPlaylist(
-        listing: PlaylistListing,
         selectedEntries: List<PlaylistEntry>,
         choice: FormatChoice,
         processId: String,
         settings: DownloadSettings,
         key: String,
-        fileName: String? = null,
-        extras: DownloadExtras = DownloadExtras(),
+        state: MainUiState,
     ) {
         val total = selectedEntries.size
-        val customBase = fileName?.takeIf { it.isNotBlank() }?.let(::sanitizeFileName)
+        val wantsLyrics = choice.kind == "audio" && state.saveLyrics
+        val verifiedLyrics = HashMap<String, Lyrics.Result>()
+        val preparedEntries = HashMap<String, PreparedPlaylistEntry>()
+        val failed = mutableListOf<String>()
+        val failedUrls = HashSet<String>()
         // Get lyrics verifies every selected audio entry before the batch
         // starts, so a missing song never downloads audio without its `.lrc`.
-        val verifiedLyrics = HashMap<String, Lyrics.Result>()
-        if (extras.saveLyrics) {
+        if (wantsLyrics) {
             for ((index, entry) in selectedEntries.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 val position = index + 1
@@ -869,8 +888,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         status = "Checking lyrics · Item $position of $total · ${entry.title}",
                     )
                 }
-                val meta = playlistAudioMeta(entry, listing, _state.value.coverShape)
-                val result = withContext(Dispatchers.IO) { resolveAudioLyrics(meta) }
+                val prepId = "$processId-prep-$index"
+                currentProcessId = prepId
+                val prepared = try {
+                    preparePlaylistEntry(entry, choice, prepId, settings, state)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (t: Throwable) {
+                    failed += entry.title
+                    failedUrls += entry.url
+                    continue
+                }
+                preparedEntries[entry.url] = prepared
+                val result = withContext(Dispatchers.IO) {
+                    resolveAudioLyrics(prepared.meta)
+                }
                 if (result == null || !result.available) {
                     throw LyricsUnavailableException(
                         "${entry.title}: no lyrics were found, so the playlist was not " +
@@ -883,12 +915,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var saved = 0
         var overall = 0
         var companions = 0
-        val failed = mutableListOf<String>()
         val lyricsOutcomes = mutableListOf<LyricsOutcome>()
         val subtitleOutcomes = mutableListOf<SubtitleOutcome>()
 
         for ((index, entry) in selectedEntries.withIndex()) {
             currentCoroutineContext().ensureActive()
+            if (entry.url in failedUrls) continue
             currentProcessId = "$processId-$index"
             val position = index + 1
             overall = maxOf(overall, (index * 100) / total)
@@ -903,19 +935,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var lastPercent = -1
             var lastStatusAt = 0L
             try {
-                val meta = playlistAudioMeta(entry, listing, _state.value.coverShape)
-                val entryName = customBase?.let { "$it ${index + 1}" }
+                val prepared = preparedEntries[entry.url] ?: run {
+                    val prepId = "$processId-prep-$index"
+                    currentProcessId = prepId
+                    preparePlaylistEntry(entry, choice, prepId, settings, state)
+                }
+                currentProcessId = "$processId-$index"
+                val meta = prepared.meta
                 val result = withContext(Dispatchers.IO) {
                     repository.download(
                         entry.url,
-                        entry.title,
+                        prepared.title,
                         choice,
                         "$processId-$index",
                         cookiesPath(entry.url),
                         meta,
                         settings,
-                        entryName,
-                        extras,
+                        null,
+                        prepared.extras,
                         verifiedLyrics[entry.url],
                     ) { p, _, _ ->
                         val percent = p.coerceIn(0f, 100f).toInt()
@@ -957,6 +994,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (t: Throwable) {
                 if (t is YoutubeDL.CanceledException) throw CancellationException("Download cancelled.")
                 failed += entry.title
+                failedUrls += entry.url
             } finally {
                 produced?.parentFile?.deleteRecursively()
             }

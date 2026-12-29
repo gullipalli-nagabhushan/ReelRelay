@@ -47,7 +47,7 @@ user.
 | Capability | Details |
 | --- | --- |
 | Multi-platform | YouTube (videos, Shorts, Music, community posts, playlists), Instagram (reels, video posts, photo posts, carousels, IGTV), Facebook (videos, reels, watch) |
-| Playlists | YouTube playlists (including `watch?v=…&list=…`) list every entry with a picker, sample the first entries for the heights they really offer, and download the ticked entries one at a time with one video quality or audio profile. The web page mirrors the Android app, selecting all entries by default |
+| Playlists | YouTube playlists (including `watch?v=…&list=…`) list every entry with a picker, sample the first entries for the heights they really offer, and download the ticked entries one at a time with one video quality or audio profile. Each entry is extracted and tagged on its own: its own title, channel, description, tags, lyrics and filename, never the playlist title or numbering. The web page mirrors the Android app, selecting all entries by default |
 | Get lyrics | Tick **Get lyrics** on an audio row and ReelRelay verifies lyrics exist before any audio is fetched; a missing song rejects the download with a plain message instead of saving audio without its `.lrc`. Works for single videos and per entry in a playlist |
 | Up to 8K | Every real stream the source exposes, bounded by `MAX_VIDEO_HEIGHT` (4320p by default) |
 | Photo posts | Instagram and YouTube post photos and carousel entries download individually at their original resolution |
@@ -68,7 +68,7 @@ user.
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
 | One-click start | Windows launcher and desktop-shortcut creator with automatic dependency setup; closing its console stops the server |
-| Offline tests | 344 tests with synthetic yt-dlp payloads and a fake HTTP origin |
+| Offline tests | 346 tests with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
 
@@ -718,7 +718,15 @@ extraction, merging and audio conversion all run on the phone.
   **Sign out** action while a saved session turns its login button into
   **Refresh**. A user-exported `cookies.txt` import works too. Failures caused by
   login requirements, rate limits or region locks are explained in plain
-  language instead of a raw yt-dlp traceback.
+  language instead of a raw yt-dlp traceback. The sign-in page has a compact
+  top row with a back arrow, the platform name and **Close**, plus a small
+  **Save** button at the top right. Tapping **Save** keeps the page open, writes
+  the cookies and changes the button to **Saved**; closing the page returns to
+  Settings with the refreshed session. Public YouTube watch links are never
+  turned into an image-only post when a signed-in cookie jar yields only
+  storyboard formats: extraction retries cookie-less with the visionOS client
+  and reports a clear "no downloadable formats" message if the video still has
+  no usable stream.
 - A **Settings** screen mirrors the desktop environment as dropdowns: maximum
   video height, parallel downloads on/off, connections per file and the adaptive
   segment bounds. The optional Groq API key is encrypted with the Android
@@ -730,8 +738,13 @@ extraction, merging and audio conversion all run on the phone.
   at a time — extraction, muxing and audio conversion never run concurrently —
   and a failing entry is skipped and reported while the rest continue. The web
   playlist picker mirrors this flow, including selection, quality rules,
-  per-entry naming, sequential progress, companion files and the final summary.
-  The first 100 videos of a playlist are queued. Each queued entry has a
+  sequential progress, companion files and the final summary. Every entry is
+  extracted like a separate single request, so its own title names the file and
+  its own channel, description, tags, captions and lyrics fill the file; the
+  shared playlist title and channel are never embedded. Android skips the
+  filename prompt for playlists, and the web confirmation hides the shared
+  filename field and tag editor with a per-video naming note instead. The first
+  100 videos of a playlist are queued. Each queued entry has a
   checkbox and a **Select all** switch, so a quality row downloads only the
   ticked videos; Settings can tick the whole list by default. When **Get
   lyrics** is on for an audio playlist, every selected entry is checked for its

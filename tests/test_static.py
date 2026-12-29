@@ -101,3 +101,20 @@ def test_preview_script_contains_playlist_batch_rules() -> None:
         "Select at least one video in the playlist first.",
     ):
         assert marker in template
+
+    # Playlist entries must not receive playlist-level title, artist or
+    # filename overrides; each /api/prepare derives that entry's own metadata.
+    entry_params = template.split("function playlistEntryParams", 1)[1]
+    entry_params = entry_params.split("async function verifyPlaylistLyrics", 1)[0]
+    for forbidden in (
+        "params.set('title'",
+        "params.set('artist'",
+        "params.set('filename'",
+        "customBase",
+    ):
+        assert forbidden not in entry_params
+
+    verify_lyrics = template.split("async function verifyPlaylistLyrics", 1)[1]
+    verify_lyrics = verify_lyrics.split("async function trackPlaylistEntry", 1)[0]
+    for forbidden in ("params.set('title'", "params.set('artist'"):
+        assert forbidden not in verify_lyrics

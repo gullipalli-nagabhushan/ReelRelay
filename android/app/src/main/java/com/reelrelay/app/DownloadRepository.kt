@@ -415,15 +415,68 @@ class DownloadRepository(private val context: Context) {
         if (post is YouTubePostResult.Images) return@withContext post.info
         val target = if (post is YouTubePostResult.Video) post.watchUrl else url
 
+        var firstError: Throwable? = null
+        var first: MediaInfo? = null
+        try {
+            first = extractInfoOnce(target, cookiesPath, processId)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            firstError = t
+        }
+        // With a signed-in cookie jar yt-dlp forces cookie-capable player
+        // clients, which can return only storyboards when their JS challenge
+        // is unavailable on the phone. Public videos still work with the
+        // cookie-less visionOS client, so retry there before giving up.
+        val needsPublicFallback = first == null || !first.hasDownloadableFormats()
+        if (isYouTubeVideoUrl(target) && needsPublicFallback) {
+            val fallback = try {
+                extractInfoOnce(target, null, processId, youtubeClient = "visionos")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                null
+            }
+            if (fallback != null &&
+                (fallback.hasDownloadableFormats() || firstError == null)
+            ) {
+                return@withContext fallback
+            }
+        }
+        first?.let { return@withContext it }
+        throw firstError ?: IllegalStateException("This link did not return any media information.")
+    }
+
+    private fun extractInfoOnce(
+        target: String,
+        cookiesPath: String?,
+        processId: String,
+        youtubeClient: String? = null,
+    ): MediaInfo {
         val request = YoutubeDLRequest(target).apply {
             addOption("--dump-single-json")
             addOption("--no-warnings")
             addOption("--ignore-no-formats-error")
             if (!cookiesPath.isNullOrBlank()) addOption("--cookies", cookiesPath)
+            if (!youtubeClient.isNullOrBlank()) {
+                addOption("--extractor-args", "youtube:player_client=$youtubeClient")
+            }
         }
         val response = YoutubeDL.getInstance().execute(request, processId)
-        parseMediaInfo(response.out)
+        return parseMediaInfo(response.out)
             ?: throw IllegalStateException("This link did not return any media information.")
+    }
+
+    /** A YouTube watch/short/live link, excluding community posts of images. */
+    private fun isYouTubeVideoUrl(raw: String): Boolean {
+        val uri = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.US) ?: return false
+        val youtube = host == "youtu.be" || host == "youtube.com" ||
+            host.endsWith(".youtube.com") || host == "youtube-nocookie.com" ||
+            host.endsWith(".youtube-nocookie.com")
+        if (!youtube) return false
+        val path = uri.path.orEmpty().lowercase(Locale.US)
+        return !path.startsWith("/post/")
     }
 
     /** Saves one photo and returns the private file to publish. */
@@ -482,6 +535,8 @@ class DownloadRepository(private val context: Context) {
         meta: AudioMeta?,
         baseName: String,
         progress: ProgressSink,
+        youtubeClient: String? = null,
+        allowFallback: Boolean = true,
     ): File {
         val request = YoutubeDLRequest(url)
         request.addOption("--no-playlist")
@@ -495,6 +550,9 @@ class DownloadRepository(private val context: Context) {
         request.addOption("-f", choice.formatSelector)
         if (!cookiesPath.isNullOrBlank()) {
             request.addOption("--cookies", cookiesPath)
+        }
+        if (!youtubeClient.isNullOrBlank()) {
+            request.addOption("--extractor-args", "youtube:player_client=$youtubeClient")
         }
 
         choice.mergeTo?.let { container ->
@@ -552,7 +610,25 @@ class DownloadRepository(private val context: Context) {
             // was written; keep the audio instead of discarding the download.
             val recoverable = failure.message.orEmpty()
                 .contains("postprocessing", ignoreCase = true)
-            if (produced == null || !recoverable) throw failure
+            if (produced == null || !recoverable) {
+                if (failure is CancellationException ||
+                    failure is YoutubeDL.CanceledException
+                ) {
+                    throw failure
+                }
+                // A signed-in cookie jar can leave YouTube extraction with
+                // only storyboard formats. Retry public videos cookie-less
+                // with the visionOS client instead of failing the download.
+                if (allowFallback && isYouTubeVideoUrl(url)) {
+                    workDir.listFiles()?.forEach { it.deleteRecursively() }
+                    progress.beginFallback()
+                    return runYtDlp(
+                        url, choice, workDir, processId, null, meta, baseName, progress,
+                        youtubeClient = "visionos", allowFallback = false,
+                    )
+                }
+                throw failure
+            }
             Log.w(TAG, "yt-dlp post-processing failed; using the downloaded file", failure)
         }
         if (produced == null) {
