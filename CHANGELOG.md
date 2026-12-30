@@ -9,6 +9,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- Inline status tags beside **Get lyrics** and **Fill Tags** on web and Android.
+  **Get lyrics** shows `checking...`, `found` or `not found` from a background
+  availability lookup (shared with the web pre-download check), and **Fill
+  Tags** shows a chip for each field name it actually changed, such as `album`,
+  `artist` and `composer`. Original switch ids and labels are unchanged, and
+  Android keeps the lookups off the main thread.
 - **Copy link** and **Share** actions on the web preview header (beside **Open
   original**, including the fallback player) and on the Android preview card.
   The web uses the native share sheet when the browser supports it and falls
@@ -389,6 +395,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Share actions inside the Android cookie sign-in WebView (including YouTube's
+  share option while logging in) now provide a **Copy link** choice and a
+  share-sheet choice through an in-app chooser, and clipboard writes fall back
+  to the native Android clipboard when the WebView rejects the Clipboard API.
+  The compact login header, back arrow and Save/Saved flow are unchanged.
 - Metadata overrides and AI **Fill Tags** now keep album artist and date
   consistent: an edited artist also becomes the album artist unless an
   explicit `album_artist` is supplied, and an AI-filled year fills the `date`

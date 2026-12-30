@@ -24,6 +24,9 @@
     <string name="images_empty">No images were found for this link.</string>
     <string name="extras_title">Companion files</string>
     <string name="lyrics_toggle">Get lyrics</string>
+    <string name="lyrics_found">found</string>
+    <string name="lyrics_not_found">not found</string>
+    <string name="lyrics_checking">checking...</string>
     <string name="ai_tags_toggle">Fill Tags</string>
     <string name="subtitles_toggle">Save subtitles</string>
     <string name="subtitles_not_found">No subtitles found for this video.</string>

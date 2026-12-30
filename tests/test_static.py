@@ -81,6 +81,21 @@ def test_home_hint_mentions_playlists(client: TestClient) -> None:
     assert "Video, Short, Reel or playlist link" in body
 
 
+def test_inline_status_tag_styles_exist() -> None:
+    source = (main.BASE_DIR / "static" / "css" / "style.css").read_text(
+        encoding="utf-8"
+    )
+
+    for marker in (
+        ".field-tag",
+        ".field-tag.is-found",
+        ".field-tag.is-missing",
+        ".field-tag.is-checking",
+        ".filled-tags",
+    ):
+        assert marker in source
+
+
 def test_main_js_exports_playlist_detection() -> None:
     source = (main.BASE_DIR / "static" / "js" / "main.js").read_text(encoding="utf-8")
 

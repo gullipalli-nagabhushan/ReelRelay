@@ -48,7 +48,7 @@ user.
 | --- | --- |
 | Multi-platform | YouTube (videos, Shorts, live, Music, community posts, playlists), Instagram (reels, video posts, photo posts, carousels, IGTV, stories), Facebook (videos, reels, watch, stories, share links) |
 | Playlists | YouTube playlists (including `watch?v=…&list=…`) list every entry with a picker, sample the first entries for the heights they really offer, and download the ticked entries one at a time with one video quality or audio profile. Each entry is extracted and tagged on its own: its own title, channel, description, tags, lyrics and filename, never the playlist title or numbering. The web page mirrors the Android app, selecting all entries by default |
-| Get lyrics | Tick **Get lyrics** on an audio row and ReelRelay verifies lyrics exist before any audio is fetched; a missing song rejects the download with a plain message instead of saving audio without its `.lrc`. Works for single videos and per entry in a playlist |
+| Get lyrics | Tick **Get lyrics** on an audio row and ReelRelay verifies lyrics exist before any audio is fetched, showing a **found** / **not found** tag beside the option while it checks; a missing song rejects the download with a plain message instead of saving audio without its `.lrc`. Works for single videos and per entry in a playlist |
 | Up to 8K | Every real stream the source exposes, bounded by `MAX_VIDEO_HEIGHT` (4320p by default) |
 | Photo posts | Instagram, Facebook and YouTube post photos, stories and carousel entries download individually at their original resolution |
 | Video codecs | H.264, H.265, AV1 and VP9; MP4/WebM containers; HDR and high-frame-rate detection |
@@ -57,9 +57,9 @@ user.
 | Cover art | Best thumbnail embedded as ID3 `APIC` (MP3) or FLAC picture; also downloadable on its own |
 | Lyrics | Description block, title/artist/duration-matched LRCLIB or the video's own YouTube captions, optionally synchronized LRC lines; embedded in MP3, FLAC and M4A and saved as a `.lrc` sidecar beside audio downloads via **Get lyrics**. Non-Latin lyrics are transliterated phonetically into English letters by the public Aksharamukha web API (never translated, no Groq key needed); embedded tags keep the original script |
 | Subtitles | Manual and auto-generated YouTube captions listed by language and saved as separate `.srt` or `.vtt` files beside video downloads. No AI is used, and the video tab says when no subtitles exist |
-| Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone. Romanization never uses Groq |
+| Optional AI | Opt-in Groq Whisper timings and GPT-OSS description interpretation for lyrics and song tags; the key stays server-side on web and in Android Keystore on the phone. **Fill Tags** lists the field names it actually filled (for example **album**, **artist**, **composer**) beside its label. Romanization never uses Groq |
 | Inline preview | Play the video in the page before downloading; a small progressive rendition is relayed to a native `<video>` player |
-| Copy and share | The web preview header has **Copy link** and **Share** buttons beside **Open original** (native share sheet when available, clipboard fallback); the Android preview card has **Copy link** with clipboard confirmation and **Share** through the system share sheet |
+| Copy and share | The web preview header has **Copy link** and **Share** buttons beside **Open original** (native share sheet when available, clipboard fallback); the Android preview card has **Copy link** with clipboard confirmation and **Share** through the system share sheet. In the Android cookie login WebView, a site's own share action also opens an in-app chooser with **Copy link** and **Share** |
 | Android app | Standalone Kotlin app in `android/` with bundled yt-dlp + ffmpeg, parallel high-resolution downloads, inline ExoPlayer preview and a user-chosen save folder (MediaStore by default) |
 | Android status dock | An always-visible bottom panel shows download progress and a short, fixed guidance line that follows the current state; a finished save pops in a green check with a subtle haptic. No network or AI call is involved |
 | Honest status lights | The home dot is green only after yt-dlp and ffmpeg really start. The Groq dot is green only after a lightweight models request proves the saved key can make requests, with separate states for a rejected key, a busy service and no connection |
@@ -69,7 +69,7 @@ user.
 | Live progress | Elapsed time, bytes, percentage, speed, ETA and stall detection |
 | Local by default | Binds to `127.0.0.1`; no accounts, telemetry, analytics or cloud storage |
 | One-click start | Windows launcher and desktop-shortcut creator with automatic dependency setup; closing its console stops the server |
-| Offline tests | 403 pytest tests plus 162 Android JVM unit tests, with synthetic yt-dlp payloads and a fake HTTP origin |
+| Offline tests | 405 pytest tests plus 167 Android JVM unit tests, with synthetic yt-dlp payloads and a fake HTTP origin |
 
 ## Tech stack
 
@@ -637,6 +637,13 @@ requested.
   (genre may be a clearly marked inference). Song facts from the description
   are authoritative, so the web button and the Android switch replace a stale
   video title and use the song name for the saved file.
+- **Inline result tags** sit beside those two labels on web and Android. With
+  **Get lyrics** ticked, a small tag shows `checking...` and then `found` or
+  `not found`; with **Fill Tags** ticked, one chip per changed field lists the
+  names actually filled (for example `album`, `artist`, `composer`). Both checks
+  run asynchronously, the web page shares one cached lyrics lookup between the
+  tag and the pre-download check, and Android runs the work on
+  `Dispatchers.IO` without blocking the screen.
 
 The result is cached in memory for the server session, including "no lyrics",
 so reopening the confirmation dialog or clicking Download does not call Groq
@@ -737,7 +744,10 @@ extraction, merging and audio conversion all run on the phone.
   top row with a back arrow, the platform name and a small **Save** button at
   the top right. Tapping **Save** keeps the page open, writes the cookies and
   changes the button to **Saved**; closing the page with the back arrow returns
-  to Settings with the refreshed session. Public YouTube watch links are never
+  to Settings with the refreshed session. Inside that sign-in browser, a site's
+  own share action (including YouTube's) opens a small chooser with **Copy
+  link** and **Share**, and clipboard writes fall back to the Android
+  clipboard if the WebView rejects the Clipboard API. Public YouTube watch links are never
   turned into an image-only post when a signed-in cookie jar yields only
   storyboard formats: extraction retries cookie-less with the visionOS client
   and reports a clear "no downloadable formats" message if the video still has
@@ -768,7 +778,9 @@ extraction, merging and audio conversion all run on the phone.
 - The extras card follows the selected tab: **Get lyrics** appears under
   **Audio** and creates a `.lrc`, while **Save subtitles** appears under
   **Video** and offers the available manual and auto-generated languages plus an
-  **SRT**/**VTT** switch. Subtitles always come from YouTube's own caption list;
+  **SRT**/**VTT** switch. The **Get lyrics** label shows a `found` / `not found`
+  tag and **Fill Tags** lists the field names it filled, using the same inline
+  chips as the web page and background lookups on `Dispatchers.IO`. Subtitles always come from YouTube's own caption list;
   Groq is never used for them, and the card says plainly when a video has no
   subtitles. Sidecars are published to `Downloads/ReelRelay` beside
   the saved media, use the same base name, and honour the filename typed in the

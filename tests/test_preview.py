@@ -328,6 +328,32 @@ def test_preview_audio_tab_has_ai_controls(client: TestClient) -> None:
     assert 'id="aiTags" disabled' in body
 
 
+def test_preview_audio_tab_shows_inline_lyrics_and_filled_tag_status(
+    client: TestClient,
+) -> None:
+    body = client.post("/preview", data={"media_url": URL}).text
+
+    for marker in (
+        'id="lyricsFoundTag"',
+        'id="filledTags"',
+        'class="field-tag"',
+        'class="filled-tags"',
+        "Get lyrics as a phonetic",
+        "Fill missing tags with AI",
+        "setLyricsFoundTag",
+        "setFilledTags",
+        "checkLyricsAvailability",
+        "lyricsCacheKey",
+        "'checking...'",
+        "'found'",
+        "'not found'",
+    ):
+        assert marker in body
+    # Both switches keep their original labels and ids.
+    assert 'id="lyricsSidecar"' in body
+    assert 'id="aiTags"' in body
+
+
 def test_api_lyrics_returns_free_description_lyrics(
     client: TestClient, sample_info: dict
 ) -> None:

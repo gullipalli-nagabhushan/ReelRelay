@@ -1,10 +1,15 @@
 package com.reelrelay.app
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -13,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.reelrelay.app.databinding.ActivityLoginBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,7 +77,13 @@ class LoginActivity : AppCompatActivity() {
             settings.databaseEnabled = true
             settings.userAgentString = DEFAULT_USER_AGENT
             settings.setSupportMultipleWindows(false)
-            webViewClient = WebViewClient()
+            addJavascriptInterface(LoginShareBridge(), "ReelRelayLogin")
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    installShareBridge()
+                }
+            }
             loadUrl(start)
         }
 
@@ -132,6 +144,125 @@ class LoginActivity : AppCompatActivity() {
             binding.saveCookies.text = getString(R.string.login_saved_button)
             setResult(RESULT_OK)
         }
+    }
+
+    /**
+     * Lets a site's own share action (including YouTube's in the login page)
+     * offer **Copy link** and the Android share sheet, and makes clipboard
+     * writes work when the WebView rejects the Clipboard API. The site's page
+     * layout and cookies are untouched.
+     */
+    private fun installShareBridge() {
+        val script = """
+            (function() {
+              if (window.__reelRelayShareBridge) return;
+              window.__reelRelayShareBridge = true;
+              var bridge = window.ReelRelayLogin;
+              if (!bridge) return;
+              function payload(data) {
+                data = data || {};
+                return {
+                  title: String(data.title || ''),
+                  text: String(data.text || ''),
+                  url: String(data.url || '')
+                };
+              }
+              try {
+                Object.defineProperty(Navigator.prototype, 'share', {
+                  configurable: true,
+                  value: function(data) {
+                    var p = payload(data);
+                    try { bridge.share(p.title, p.text, p.url); } catch (e) {}
+                    return Promise.resolve();
+                  }
+                });
+              } catch (e) {}
+              try {
+                Object.defineProperty(Navigator.prototype, 'canShare', {
+                  configurable: true,
+                  value: function() { return true; }
+                });
+              } catch (e) {}
+              try {
+                var clipboard = navigator.clipboard;
+                if (!clipboard) {
+                  Object.defineProperty(Navigator.prototype, 'clipboard', {
+                    configurable: true,
+                    get: function() {
+                      return {
+                        writeText: function(text) {
+                          bridge.copy(String(text || ''));
+                          return Promise.resolve();
+                        }
+                      };
+                    }
+                  });
+                } else if (clipboard.writeText) {
+                  var original = clipboard.writeText.bind(clipboard);
+                  clipboard.writeText = function(text) {
+                    var value = String(text || '');
+                    return original(value).catch(function() { bridge.copy(value); });
+                  };
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+        binding.loginWebView.evaluateJavascript(script, null)
+    }
+
+    /** Bridge methods arrive off the UI thread; all UI runs on the main thread. */
+    private inner class LoginShareBridge {
+        @JavascriptInterface
+        fun copy(text: String?) {
+            val value = text?.trim().orEmpty()
+            if (value.isEmpty()) return
+            runOnUiThread { copyLink(value) }
+        }
+
+        @JavascriptInterface
+        fun share(title: String?, text: String?, url: String?) {
+            val cleanTitle = title?.trim().orEmpty()
+            val cleanText = text?.trim().orEmpty()
+            val cleanUrl = url?.trim().orEmpty()
+            if (cleanTitle.isEmpty() && cleanText.isEmpty() && cleanUrl.isEmpty()) return
+            runOnUiThread { showShareOptions(cleanTitle, cleanText, cleanUrl) }
+        }
+    }
+
+    private fun copyLink(value: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(getString(R.string.share_link_label), value)
+        )
+        Toast.makeText(this, R.string.link_copied, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showShareOptions(title: String, text: String, url: String) {
+        val primary = url.ifBlank { text }
+        if (primary.isBlank()) return
+        val shareText = when {
+            url.isNotBlank() && text.isNotBlank() && text != url -> "$text\n$url"
+            else -> primary
+        }
+        val options = arrayOf(getString(R.string.copy_link), getString(R.string.share))
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.share_link_chooser)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> copyLink(primary)
+                    else -> {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                            if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                        }
+                        startActivity(
+                            Intent.createChooser(send, getString(R.string.share_link_chooser))
+                        )
+                    }
+                }
+            }
+            .show()
     }
 
     /** Domains that actually serve media for the chosen platform. */

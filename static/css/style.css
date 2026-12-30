@@ -1878,6 +1878,55 @@ a:hover {
     color: var(--rose-soft);
 }
 
+/* Inline result tags beside the Get lyrics and Fill tags switches. */
+
+.field-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.08rem 0.42rem;
+    margin-left: 0.35rem;
+    font-size: 0.66rem;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0.01em;
+    text-transform: lowercase;
+    color: var(--text-soft);
+    background: rgba(76, 215, 246, 0.12);
+    border: 1px solid rgba(76, 215, 246, 0.34);
+    border-radius: 999px;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.field-tag.is-found {
+    color: #d9ffe9;
+    background: rgba(52, 211, 153, 0.14);
+    border-color: rgba(52, 211, 153, 0.4);
+}
+
+.field-tag.is-missing {
+    color: var(--muted);
+    background: rgba(148, 156, 180, 0.1);
+    border-color: rgba(148, 156, 180, 0.36);
+}
+
+.field-tag.is-checking {
+    color: var(--muted);
+    background: rgba(148, 156, 180, 0.08);
+    border-style: dashed;
+}
+
+.filled-tags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem;
+}
+
+.filled-tags .field-tag {
+    margin-left: 0;
+}
+
 .tag-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));

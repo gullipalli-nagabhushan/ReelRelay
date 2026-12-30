@@ -244,7 +244,9 @@
                     <label class="switch-row">
                         <input type="checkbox" id="lyricsSidecar">
                         <span class="switch-ui" aria-hidden="true"></span>
-                        <span>Get lyrics as a phonetic <strong>.lrc</strong></span>
+                        <span>Get lyrics as a phonetic <strong>.lrc</strong>
+                            <span class="field-tag" id="lyricsFoundTag" role="status" hidden></span>
+                        </span>
                     </label>
                     <p class="extras-sub" style="margin: 6px 0 0 34px;">
                         Lyrics are retrieved and checked before the audio downloads; the
@@ -475,7 +477,9 @@
                             <label class="switch-row{% if not ai.tags_enabled %} is-disabled{% endif %}">
                                 <input type="checkbox" id="aiTags"{% if not ai.tags_enabled %} disabled{% endif %}>
                                 <span class="switch-ui" aria-hidden="true"></span>
-                                <span>Fill missing tags with AI</span>
+                                <span>Fill missing tags with AI
+                                    <span class="filled-tags" id="filledTags" role="status" hidden></span>
+                                </span>
                             </label>
                         </div>
                         <p class="ai-note" id="aiNote">
@@ -974,6 +978,8 @@
         const aiTagsToggle = document.getElementById('aiTags');
         const aiStatus = document.getElementById('aiStatus');
         const lyricsSidecarToggle = document.getElementById('lyricsSidecar');
+        const lyricsFoundTag = document.getElementById('lyricsFoundTag');
+        const filledTags = document.getElementById('filledTags');
         const saveSubtitlesToggle = document.getElementById('saveSubtitles');
         const subtitleLanguage = document.getElementById('subtitleLanguage');
         const subtitleFormat = document.getElementById('subtitleFormat');
@@ -1082,6 +1088,39 @@
             aiStatus.classList.toggle('is-ok', kind === 'ok');
         }
 
+        function setLyricsFoundTag(status) {
+            if (!lyricsFoundTag) return;
+            if (!status) {
+                lyricsFoundTag.hidden = true;
+                lyricsFoundTag.textContent = '';
+                lyricsFoundTag.className = 'field-tag';
+                return;
+            }
+            const text = status === 'checking' ? 'checking...' : (status === 'found' ? 'found' : 'not found');
+            lyricsFoundTag.hidden = false;
+            lyricsFoundTag.textContent = text;
+            lyricsFoundTag.className = 'field-tag ' + (
+                status === 'found' ? 'is-found' : (status === 'not-found' ? 'is-missing' : 'is-checking')
+            );
+        }
+
+        function setFilledTags(names) {
+            if (!filledTags) return;
+            filledTags.replaceChildren();
+            const unique = Array.from(new Set((names || []).filter(Boolean)));
+            if (!unique.length) {
+                filledTags.hidden = true;
+                return;
+            }
+            unique.forEach((name) => {
+                const chip = document.createElement('span');
+                chip.className = 'field-tag';
+                chip.textContent = name;
+                filledTags.appendChild(chip);
+            });
+            filledTags.hidden = false;
+        }
+
         function applyLyricsResult(result) {
             const available = Boolean(result && result.available);
             const synced = Boolean(result && result.synchronized);
@@ -1090,6 +1129,9 @@
                 chip.textContent = available ? (synced ? 'Synced lyrics' : 'Lyrics') : 'No lyrics';
                 chip.classList.toggle('chip-muted', !available);
             });
+            if (lyricsSidecarToggle && lyricsSidecarToggle.checked && result) {
+                setLyricsFoundTag(available ? 'found' : 'not-found');
+            }
             if (result && result.label) {
                 const warnings = Array.isArray(result.warnings) ? result.warnings : [];
                 setAiStatus(
@@ -1099,25 +1141,82 @@
             }
         }
 
+        let lyricsTagRequest = 0;
+
+        // One cache key for the inline status, the AI lyrics lookup and the
+        // pre-download check, so switching either option never repeats a
+        // request that was just answered.
+        function lyricsCacheKey(aiWanted) {
+            const tags = collectTags();
+            return [
+                'verify',
+                videoUrl,
+                aiWanted || '0',
+                tags.artist || '',
+                tags.title || '',
+                tags.album || '',
+                tags.composer || '',
+            ].join('|');
+        }
+
+        async function checkLyricsAvailability() {
+            const requestId = ++lyricsTagRequest;
+            if (!lyricsSidecarToggle || !lyricsSidecarToggle.checked) {
+                setLyricsFoundTag('');
+                return;
+            }
+            if (playlistPicker) {
+                setLyricsFoundTag('');
+                return;
+            }
+            setLyricsFoundTag('checking');
+            const tags = collectTags();
+            const aiWanted = aiLyricsToggle && aiLyricsToggle.checked ? '1' : '0';
+            const cacheKey = lyricsCacheKey(aiWanted);
+            const cached = lyricsCache.get(cacheKey);
+            if (cached) {
+                applyLyricsResult(cached);
+                return;
+            }
+            try {
+                const params = new URLSearchParams({ url: videoUrl, ai: aiWanted });
+                Object.entries(tags).forEach(([key, value]) => params.set(key, value));
+                const response = await fetch('/api/lyrics?' + params.toString(), {
+                    headers: { 'Accept': 'application/json' },
+                    cache: 'no-store',
+                });
+                const data = await response.json();
+                if (requestId !== lyricsTagRequest || !lyricsSidecarToggle.checked) return;
+                if (!response.ok || !data.ok) {
+                    setLyricsFoundTag('');
+                    return;
+                }
+                const result = data.lyrics || {};
+                lyricsCache.set(cacheKey, result);
+                setLyricsFoundTag(result.available ? 'found' : 'not-found');
+            } catch (error) {
+                if (requestId === lyricsTagRequest) setLyricsFoundTag('');
+            }
+        }
+
         async function requestAiLyrics() {
             if (!aiLyricsToggle || !aiLyricsToggle.checked) {
                 resetLyricsChips();
                 setAiStatus('');
+                if (lyricsSidecarToggle && lyricsSidecarToggle.checked) {
+                    checkLyricsAvailability();
+                }
                 return;
             }
             if (playlistPicker) {
                 // Playlist lyrics are resolved per entry by the server, exactly
                 // like single audio downloads.
                 setAiStatus('Lyrics and transliteration are checked for each selected audio entry.');
+                setLyricsFoundTag('');
                 return;
             }
             const tags = collectTags();
-            const cacheKey = [
-                videoUrl,
-                tags.artist || '',
-                tags.title || '',
-                tags.album || '',
-            ].join('|');
+            const cacheKey = lyricsCacheKey('1');
             const cached = lyricsCache.get(cacheKey);
             if (cached) {
                 applyLyricsResult(cached);
@@ -1144,6 +1243,7 @@
                     error && error.message ? error.message : 'Could not look up lyrics.',
                     'error'
                 );
+                setLyricsFoundTag('');
                 aiLyricsToggle.checked = false;
                 resetLyricsChips();
             } finally {
@@ -1154,12 +1254,14 @@
         async function requestAiTags() {
             if (!aiTagsToggle || !aiTagsToggle.checked) {
                 setAiStatus('');
+                setFilledTags([]);
                 return;
             }
             if (playlistPicker) {
                 // Each entry's own description fills its own missing tags when
                 // the playlist prepares/downloads that entry.
                 setAiStatus('Each selected audio entry fills its own missing tags from its own description.');
+                setFilledTags([]);
                 return;
             }
             setAiStatus('Reading the description for missing tags…');
@@ -1177,6 +1279,7 @@
                 }
                 const suggestions = data.tags || {};
                 let filled = 0;
+                const filledFields = [];
                 Object.entries(suggestions).forEach(([key, value]) => {
                     const index = paramNames.indexOf(key);
                     if (index === -1) return;
@@ -1190,9 +1293,14 @@
                     if (field.value.trim() !== value) {
                         field.value = value;
                         filled += 1;
+                        filledFields.push(key);
                     }
                 });
                 updatePreviews();
+                setFilledTags(filledFields);
+                if (lyricsSidecarToggle && lyricsSidecarToggle.checked) {
+                    checkLyricsAvailability();
+                }
                 const warnings = (data.warnings || []).join(' ');
                 setAiStatus(
                     filled
@@ -1205,6 +1313,7 @@
                     error && error.message ? error.message : 'Could not read the description.',
                     'error'
                 );
+                setFilledTags([]);
                 aiTagsToggle.checked = false;
             } finally {
                 aiTagsToggle.disabled = false;
@@ -1846,15 +1955,7 @@
             }
             const tags = collectTags();
             const aiWanted = aiLyricsToggle && aiLyricsToggle.checked ? '1' : '0';
-            const cacheKey = [
-                'verify',
-                videoUrl,
-                aiWanted,
-                tags.artist || '',
-                tags.title || '',
-                tags.album || '',
-                tags.composer || '',
-            ].join('|');
+            const cacheKey = lyricsCacheKey(aiWanted);
             let result = lyricsCache.get(cacheKey);
             if (!result) {
                 const params = new URLSearchParams({ url: videoUrl, ai: aiWanted });
@@ -2425,6 +2526,7 @@
         if (confirmCancel) confirmCancel.addEventListener('click', hideOverlay);
         if (aiLyricsToggle) aiLyricsToggle.addEventListener('change', requestAiLyrics);
         if (aiTagsToggle) aiTagsToggle.addEventListener('change', requestAiTags);
+        if (lyricsSidecarToggle) lyricsSidecarToggle.addEventListener('change', checkLyricsAvailability);
 
         // Lyrics belong to audio downloads, subtitles to video downloads. The
         // panel follows the active tab so the two companion options never

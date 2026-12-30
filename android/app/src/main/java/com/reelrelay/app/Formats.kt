@@ -295,6 +295,49 @@ data class AudioMeta(
     }
 }
 
+internal val AUDIO_TAG_FIELDS = listOf(
+    "title", "artist", "album", "composer", "genre", "year",
+    "track", "disc", "copyright", "publisher", "isrc",
+)
+
+/** Current value of one editable audio tag field. */
+internal fun AudioMeta.tagValue(field: String): String = when (field) {
+    "title" -> title
+    "artist" -> artist
+    "album" -> album
+    "composer" -> composer
+    "genre" -> genre
+    "year" -> year
+    "track" -> track
+    "disc" -> disc
+    "copyright" -> copyright
+    "publisher" -> publisher
+    "isrc" -> isrc
+    else -> ""
+}
+
+/** Apply non-blank AI tag suggestions, keeping existing values when absent. */
+internal fun AudioMeta.withTagValues(tags: Map<String, String>): AudioMeta = copy(
+    title = tags["title"]?.takeIf { it.isNotBlank() } ?: title,
+    artist = tags["artist"]?.takeIf { it.isNotBlank() } ?: artist,
+    album = tags["album"]?.takeIf { it.isNotBlank() } ?: album,
+    composer = tags["composer"]?.takeIf { it.isNotBlank() } ?: composer,
+    genre = tags["genre"]?.takeIf { it.isNotBlank() } ?: genre,
+    year = tags["year"]?.takeIf { it.isNotBlank() } ?: year,
+    track = tags["track"]?.takeIf { it.isNotBlank() } ?: track,
+    disc = tags["disc"]?.takeIf { it.isNotBlank() } ?: disc,
+    copyright = tags["copyright"]?.takeIf { it.isNotBlank() } ?: copyright,
+    publisher = tags["publisher"]?.takeIf { it.isNotBlank() } ?: publisher,
+    isrc = tags["isrc"]?.takeIf { it.isNotBlank() } ?: isrc,
+)
+
+/** Tag names whose suggested value actually differs from the current metadata. */
+internal fun AudioMeta.filledTagFields(tags: Map<String, String>): List<String> =
+    AUDIO_TAG_FIELDS.filter { field ->
+        val value = tags[field]?.trim().orEmpty()
+        value.isNotEmpty() && value != tagValue(field)
+    }
+
 internal fun cleanTag(value: String, limit: Int = 240): String =
     value.replace(Regex("\\s+"), " ").trim().take(limit)
 

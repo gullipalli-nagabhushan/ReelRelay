@@ -18,6 +18,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Result of the inline lyrics lookup shown beside Get lyrics. */
+enum class LyricsLookupStatus { IDLE, CHECKING, FOUND, NOT_FOUND }
+
 data class MainUiState(
     val engineReady: Boolean = false,
     val engineError: String? = null,
@@ -52,6 +55,10 @@ data class MainUiState(
     val playlistSelection: Set<String> = emptySet(),
     /** Result of the real Groq key check that drives the status LED. */
     val groqStatus: Lyrics.KeyStatus = Lyrics.KeyStatus.CHECKING,
+    /** Preview lookup beside Get lyrics: found, not found or still checking. */
+    val lyricsStatus: LyricsLookupStatus = LyricsLookupStatus.IDLE,
+    /** Tag field names the preview lookup beside Fill Tags will fill. */
+    val filledTagFields: List<String> = emptyList(),
 )
 
 /** Get lyrics was ticked but the audio has no usable lyrics to save. */
@@ -76,6 +83,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var downloadJob: Job? = null
     private var currentProcessId: String? = null
     private var groqJob: Job? = null
+    private var lyricsLookupJob: Job? = null
+    private var tagsLookupJob: Job? = null
+    private var lyricsLookupRequest = 0
+    private var tagsLookupRequest = 0
+    private var previewTagValues: Map<String, String> = emptyMap()
 
     /** Raw extraction kept so a Settings change can rebuild the rows at once. */
     private var rawInfo: MediaInfo? = null
@@ -123,12 +135,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Cancel inline preview lookups so stale answers cannot update the next link. */
+    private fun resetPreviewLookup() {
+        lyricsLookupJob?.cancel()
+        tagsLookupJob?.cancel()
+        lyricsLookupJob = null
+        tagsLookupJob = null
+        lyricsLookupRequest += 1
+        tagsLookupRequest += 1
+        previewTagValues = emptyMap()
+    }
+
+    private fun previewAudioMeta(info: MediaSummary, state: MainUiState): AudioMeta {
+        val meta = info.audioMeta(state.coverShape)
+        return if (state.fillTagsAi && previewTagValues.isNotEmpty()) {
+            meta.withTagValues(previewTagValues)
+        } else {
+            meta
+        }
+    }
+
+    /**
+     * Resolve lyrics for the current single audio item in the background so
+     * the tag beside Get lyrics says found or not found before any download.
+     */
+    private fun refreshLyricsStatus() {
+        lyricsLookupJob?.cancel()
+        val requestId = ++lyricsLookupRequest
+        val snapshot = _state.value
+        val info = snapshot.info
+        if (!snapshot.saveLyrics || info == null || snapshot.playlist != null) {
+            if (snapshot.lyricsStatus != LyricsLookupStatus.IDLE) {
+                _state.update { it.copy(lyricsStatus = LyricsLookupStatus.IDLE) }
+            }
+            return
+        }
+        _state.update { it.copy(lyricsStatus = LyricsLookupStatus.CHECKING) }
+        val meta = previewAudioMeta(info, snapshot)
+        lyricsLookupJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { resolveAudioLyrics(meta) }
+            if (requestId != lyricsLookupRequest || !_state.value.saveLyrics) return@launch
+            _state.update {
+                it.copy(
+                    lyricsStatus = if (result?.available == true) {
+                        LyricsLookupStatus.FOUND
+                    } else {
+                        LyricsLookupStatus.NOT_FOUND
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * Run the same description read as the download and list the tag fields
+     * that would actually change, so Fill Tags can show them beside its label.
+     */
+    private fun refreshFilledTags() {
+        tagsLookupJob?.cancel()
+        val requestId = ++tagsLookupRequest
+        val snapshot = _state.value
+        val info = snapshot.info
+        if (!snapshot.fillTagsAi || info == null || snapshot.playlist != null) {
+            previewTagValues = emptyMap()
+            if (snapshot.filledTagFields.isNotEmpty()) {
+                _state.update { it.copy(filledTagFields = emptyList()) }
+            }
+            refreshLyricsStatus()
+            return
+        }
+        if (snapshot.filledTagFields.isNotEmpty()) {
+            _state.update { it.copy(filledTagFields = emptyList()) }
+        }
+        val key = runCatching { SettingsStore.groqKey(app) }.getOrNull().orEmpty()
+        if (key.isBlank() || info.description.isBlank()) {
+            previewTagValues = emptyMap()
+            refreshLyricsStatus()
+            return
+        }
+        val meta = info.audioMeta(snapshot.coverShape)
+        tagsLookupJob = viewModelScope.launch {
+            val tags = withContext(Dispatchers.IO) {
+                runCatching {
+                    Lyrics.tagsFromDescription(
+                        key,
+                        meta.title,
+                        meta.artist,
+                        meta.description,
+                    )
+                }.getOrDefault(emptyMap())
+            }
+            if (requestId != tagsLookupRequest || !_state.value.fillTagsAi) return@launch
+            previewTagValues = tags
+            val fields = meta.filledTagFields(tags)
+            _state.update { it.copy(filledTagFields = fields) }
+            refreshLyricsStatus()
+        }
+    }
+
     fun extract(rawUrl: String) {
         val url = rawUrl.trim()
         if (url.isBlank()) {
             _state.update { it.copy(error = string(R.string.empty_url)) }
             return
         }
+        resetPreviewLookup()
         viewModelScope.launch {
             rawInfo = null
             playlistSample = null
@@ -146,6 +257,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     indeterminate = false,
                     completedKeys = emptySet(),
                     activeKey = null,
+                    lyricsStatus = LyricsLookupStatus.IDLE,
+                    filledTagFields = emptyList(),
                 )
             }
             try {
@@ -171,6 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Drops the current preview when the user clears the link field. */
     fun clearLink() {
         if (_state.value.downloading) return
+        resetPreviewLookup()
         rawInfo = null
         playlistSample = null
         appliedMaxHeight = null
@@ -188,6 +302,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 savedName = null,
                 completedKeys = emptySet(),
                 activeKey = null,
+                lyricsStatus = LyricsLookupStatus.IDLE,
+                filledTagFields = emptyList(),
             )
         }
     }
@@ -226,8 +342,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     null
                 },
+                lyricsStatus = LyricsLookupStatus.IDLE,
+                filledTagFields = emptyList(),
             )
         }
+        refreshFilledTags()
     }
 
     private suspend fun loadPlaylist(url: String, cookies: String?) {
@@ -258,8 +377,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     settings.playlistSelectAll,
                 ),
                 error = null,
+                lyricsStatus = LyricsLookupStatus.IDLE,
+                filledTagFields = emptyList(),
             )
         }
+        refreshFilledTags()
     }
 
     /** Tries the first few entries so an unavailable opener does not break it. */
@@ -300,12 +422,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setSaveLyrics(enabled: Boolean) {
         if (enabled == _state.value.saveLyrics) return
         _state.update { it.copy(saveLyrics = enabled) }
+        refreshLyricsStatus()
     }
 
     /** Fill song tags from the description with the saved Groq key. */
     fun setFillTagsAi(enabled: Boolean) {
         if (enabled == _state.value.fillTagsAi) return
         _state.update { it.copy(fillTagsAi = enabled) }
+        refreshFilledTags()
     }
 
     fun setSaveSubtitles(enabled: Boolean) {
@@ -685,16 +809,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrDefault(emptyMap())
         }
         if (tags.isEmpty()) return meta
-        return meta.copy(
-            title = tags["title"] ?: meta.title,
-            artist = tags["artist"] ?: meta.artist,
-            album = tags["album"] ?: meta.album,
-            composer = tags["composer"] ?: meta.composer,
-            genre = tags["genre"] ?: meta.genre,
-            year = tags["year"] ?: meta.year,
-            publisher = tags["publisher"] ?: meta.publisher,
-            copyright = tags["copyright"] ?: meta.copyright,
-        )
+        return meta.withTagValues(tags)
     }
 
     private suspend fun downloadSingle(

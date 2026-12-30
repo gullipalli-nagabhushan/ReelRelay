@@ -81,6 +81,8 @@ class MainActivity : AppCompatActivity() {
     private var suppressPlaylist = false
     private var carouselWidthSetting = "comfortable"
     private var lastGroqStatus: Lyrics.KeyStatus? = null
+    private var lastLyricsStatus: LyricsLookupStatus? = null
+    private var lastFilledTagFields: List<String>? = null
     private var lastEngineLed = -1
     private var lastGuidance = ""
 
@@ -681,6 +683,40 @@ class MainActivity : AppCompatActivity() {
                 binding.subtitleLanguageSpinner.setSelection(index, false)
                 suppressExtras = false
             }
+        }
+
+        // Inline result tags beside the labels: found/not found for lyrics and
+        // the names of the tag fields Fill Tags would actually change.
+        if (state.lyricsStatus != lastLyricsStatus) {
+            lastLyricsStatus = state.lyricsStatus
+            val tag = when (state.lyricsStatus) {
+                LyricsLookupStatus.CHECKING -> StatusTagSpec(
+                    getString(R.string.lyrics_checking),
+                    StatusTagKind.CHECKING,
+                )
+                LyricsLookupStatus.FOUND -> StatusTagSpec(
+                    getString(R.string.lyrics_found),
+                    StatusTagKind.FOUND,
+                )
+                LyricsLookupStatus.NOT_FOUND -> StatusTagSpec(
+                    getString(R.string.lyrics_not_found),
+                    StatusTagKind.MISSING,
+                )
+                LyricsLookupStatus.IDLE -> null
+            }
+            binding.saveLyricsSwitch.text = switchLabelWithTags(
+                this,
+                getString(R.string.lyrics_toggle),
+                listOfNotNull(tag),
+            )
+        }
+        if (state.filledTagFields != lastFilledTagFields) {
+            lastFilledTagFields = state.filledTagFields
+            binding.fillTagsSwitch.text = switchLabelWithTags(
+                this,
+                getString(R.string.ai_tags_toggle),
+                state.filledTagFields.map { StatusTagSpec(it, StatusTagKind.FIELD) },
+            )
         }
 
         suppressExtras = true

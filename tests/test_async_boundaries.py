@@ -469,6 +469,7 @@ def test_preview_script_fetches_lyrics_prepare_and_progress_asynchronously() -> 
     for marker in (
         "async function requestAiLyrics",
         "async function requestAiTags",
+        "async function checkLyricsAvailability",
         "async function pollProgress",
         "async function verifyLyricsForDownload",
         "async function startDownload",
